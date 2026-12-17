@@ -486,6 +486,7 @@ export class DispatchStack extends Stack {
           STATE_MACHINE_ARN: machine.stateMachineArn,
           P0_TOPIC_ARN: p0.topicArn,
           P2_TOPIC_ARN: p2.topicArn,
+          WEB_URL: amplifyOrigin, // donor sign-up link in replies
         },
       });
       inbound.addSubscription(new snsSubs.LambdaSubscription(whatsappFn));

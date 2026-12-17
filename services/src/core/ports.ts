@@ -341,6 +341,8 @@ export interface Deps {
     handoffCodeDigits: number;
     maxUploadBytes: number;
     acceptWaitMs: number;
+    /** The web app's origin, for links in WhatsApp replies. Empty: no link. */
+    webUrl: string;
     /** PLACEHOLDER food safety limits (config, not code): confirm with official guidance. */
     food: FoodLimits;
   };

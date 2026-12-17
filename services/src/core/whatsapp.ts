@@ -79,7 +79,7 @@ async function citizenStep(deps: Deps, s: ChatSession, m: Inbound, replies: stri
     s.childConcern = true;
     replies.push('Noted: a coordinator will handle this report, with the official helplines (Childline 1098, police 112).');
   }
-  if (m.kind === 'audio') replies.push(TEXT.voiceForDonors);
+  if (m.kind === 'audio') replies.push(deps.config.webUrl ? `${TEXT.voiceForDonors}\n${TEXT.registerDonor(deps.config.webUrl)}` : TEXT.voiceForDonors);
   if (m.kind === 'image' && !(await savePhoto(deps, s, m.mediaId, replies))) return;
   if (m.kind === 'location') Object.assign(s, { lat: m.lat, lng: m.lng });
   if (m.kind !== 'image' && m.kind !== 'location') {

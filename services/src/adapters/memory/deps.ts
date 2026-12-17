@@ -58,6 +58,7 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
       handoffCodeDigits: 6,
       maxUploadBytes: 2 * 1024 * 1024,
       acceptWaitMs: opts.acceptWaitMs ?? 15 * 60_000,
+      webUrl: 'http://localhost:5173',
       food: DEFAULT_FOOD_LIMITS,
     },
   };

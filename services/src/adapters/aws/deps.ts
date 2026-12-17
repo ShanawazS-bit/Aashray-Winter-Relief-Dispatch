@@ -79,6 +79,7 @@ export function awsDeps(): Promise<Deps> {
         handoffCodeDigits: Number(env('HANDOFF_CODE_DIGITS') || 6),
         maxUploadBytes: 2 * 1024 * 1024,
         acceptWaitMs: Number(env('ACCEPT_WAIT_MS') || 15 * 60_000),
+        webUrl: env('WEB_URL'),
         // PLACEHOLDER limits from cdk.json context (foodMaxMinutes, foodHotMinC, foodColdMaxC).
         food: {
           maxMinutesSinceCooked: Number(env('FOOD_MAX_MINUTES') || DEFAULT_FOOD_LIMITS.maxMinutesSinceCooked),
