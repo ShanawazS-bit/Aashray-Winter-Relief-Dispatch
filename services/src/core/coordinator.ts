@@ -2,7 +2,7 @@ import { ticketFreshness } from './fresh.js';
 import { VEHICLE_TYPES, type VehicleType } from '../lib/food.js';
 import { inBBox, parseBBox, viewportCells, ZONE_PRECISION, type BBox } from '../lib/geo.js';
 import { pseudonymize } from '../lib/handoffCode.js';
-import { TERMINAL_STATES, type TicketState } from '../lib/states.js';
+import { ON_RUN_STATES, TERMINAL_STATES, type TicketState } from '../lib/states.js';
 import { MAX_HEADCOUNT } from '../lib/triage.js';
 import { requireGroup, type Principal } from './auth.js';
 import { closeTicket } from './close.js';
@@ -35,9 +35,11 @@ const coord = (deps: Deps, p: Principal) => ({ actorRole: 'coordinator' as const
 function view(deps: Deps, t: Ticket) {
   const f = ticketFreshness(t, deps.clock.now());
   // Never expose the task token, the code hash, or the quarantined raw image key.
-  const { taskToken: _tok, handoff, rawImageKey: _raw, ...rest } = t;
+  const { taskToken: _tok, handoff, rawImageKey: _raw, teamPosition, ...rest } = t;
   return {
     ...rest,
+    // Only the current team's position, only while on a run (a withdrawn team's last fix is not theirs).
+    teamPosition: teamPosition && ON_RUN_STATES.includes(t.status) && t.team?.includes(teamPosition.by) ? teamPosition : undefined,
     confidence: f.confidence,
     staleByClock: f.stale,
     ageMinutes: Math.floor(f.ageMs / 60_000),

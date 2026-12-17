@@ -268,6 +268,12 @@ D1 Coordinator approve failed (invalid DynamoDB condition). D2 WhatsApp webhook 
 * A number that chatted as a citizen becomes a donor chat as soon as it is linked; the webhook has its own WAF rate rule.
 * Not built: new food destinations from citizen reports (each needs a caretaker account for the handoff code), and geocoding typed place names (donors send a pin or name a past pickup point).
 
+17.8 Coordinator tracking, heatmap and cancel (18 Dec 2026)
+* Teams on the map: from "On my way" until the run closes, the volunteer's phone sends its position about every 30 s (the screen says so; a refused location permission does not stop the run). Only coordinators see it, only the current team's, and it is deleted when the ticket closes. Never logged. Tradeoff: a volunteer's live position is personal data; it exists only during a run.
+* Heatmap: open reports in the coordinator's viewport, weighted by headcount. Not built: a history heatmap (closed tickets are not indexed by area; it would need a new index).
+* Reporters can cancel their own report before any volunteer accepts. Not for safeguarding cases, and not when others reported the same person (that would close their reports too). After a volunteer accepts, only a coordinator can close it.
+* The frontend's made-up content went: the points leaderboard (rejected in 17.3), "412 blankets" stats, a delivered message on every Resolved report (it covers declined and cancelled too), and fake volunteers for signed-out visitors. Blanket and meal donations are labelled a demo: nothing is sent. The citizen shelter list is labelled [FAKE] sample data.
+
 17.6 Still open
 * The Groq API key must be typed into its Secrets Manager secret by a person (output GroqSecretName). Until then voice notes get the "list on the website" reply.
 * Meta's test number replies only to numbers on its allowed recipient list (error 131030): add each test number in Meta's API Setup, or move to a registered business number.

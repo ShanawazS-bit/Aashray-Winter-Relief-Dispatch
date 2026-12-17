@@ -212,6 +212,8 @@ export interface CoordinatorTicketView {
   supplyHold?: SupplyHoldRef;
   firstAcceptorId?: string;
   team?: string[];
+  /** The team's last phone position on a run (coordinators only). `at` shows how fresh it is. */
+  teamPosition?: { lat: number; lng: number; at: number; by: string };
   wave?: number;
   notifiedIds?: string[];
   nightRun?: boolean;
@@ -423,6 +425,10 @@ export const requestReportUpload = (reportId: string) =>
 export const submitReport = (body: SubmitReportRequest) =>
   api<{ reportId: string }>('POST', '/reports', body, { auth: false });
 
+/** The reporter withdraws their own report, before any volunteer accepts. */
+export const cancelReport = (reportId: string, statusToken: string) =>
+  api<ReportStatusView>('POST', `/reports/${reportId}/cancel`, undefined, { auth: false, headers: { 'x-status-token': statusToken } });
+
 export const getReportStatus = (reportId: string, statusToken: string) =>
   api<ReportStatusView>('GET', `/reports/${reportId}/status`, undefined, { auth: false, headers: { 'x-status-token': statusToken } });
 
@@ -466,6 +472,10 @@ export const withdrawVolunteerTicket = (ticketId: string) =>
 
 export const progressVolunteerTicket = (ticketId: string, to: VolunteerProgressState) =>
   api<{ status: VolunteerProgressState }>('POST', `/volunteer/tickets/${ticketId}/progress`, { to });
+
+/** On a run only; the server keeps one fix at most every 10 s and deletes it when the run closes. */
+export const reportVolunteerPosition = (ticketId: string, lat: number, lng: number) =>
+  api<{ saved: boolean }>('POST', `/volunteer/tickets/${ticketId}/position`, { lat, lng });
 
 export const requestDropoffUpload = (ticketId: string) =>
   api<DropoffUploadResponse>('POST', `/volunteer/tickets/${ticketId}/dropoff-upload`);
@@ -548,6 +558,9 @@ export const ERRORS: Record<string, string> = {
   INVALID_READY_AT: 'Pick a ready time between 15 minutes and 24 hours from now.',
   NOT_BOOKED: 'This booking is already closed.',
   INVALID_STOCK: 'Enter a whole number from 0 to 990.',
+  NOT_CANCELLABLE: 'A volunteer has already accepted this report, so it can no longer be cancelled here. In an emergency call 112.',
+  OTHERS_REPORTED: 'Other people reported this too, so it stays open. A coordinator will check it.',
+  SAFEGUARDING_NOT_CANCELLABLE: 'This report is with a coordinator and cannot be cancelled here. For a child in danger call 1098 or 112.',
   NOT_YOUR_PLACE: 'You can only update your own shelter or meal point.',
   INVALID_LISTING: 'Please fill in every field.',
   VEHICLE_REQUIRED: 'Bulk vessels need a car or van. A coordinator records your vehicle.',

@@ -34,6 +34,10 @@ Caretaker                      GET|POST /caretaker/stock             -> its own 
 Coordinator                    POST /coordinator/supply/{itemId}/stock -> the same for any item (blanket depots).
 Volunteer                      POST /volunteer/tickets/{id}/close    -> needs drop-off photo AND code for a shelter transfer
 Reporter                       GET  /reports/{id}/status             -> Received | Assigned | Resolved, nothing else
+Reporter                       POST /reports/{id}/cancel             -> own report only (not merged with others), never safeguarding,
+                                                                         only before any volunteer accepts; closes, releases the hold.
+Volunteer (on the team)        POST /volunteer/tickets/{id}/position -> while assigned/en route/at handoff; one fix per 10 s, no version
+                                                                         bump; coordinators only (teamPosition); scrubbed at close.
 
 Food run (donor, Cognito group "donor", coordinator-approved)
   POST /donor/listings/upload -> presigned POST for the tray photo

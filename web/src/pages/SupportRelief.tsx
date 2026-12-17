@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CitizenMenuSheet, VolunteerLoginModal } from '../components/LoginModal';
 import {
   BottomNav,
@@ -66,6 +66,16 @@ export default function SupportRelief() {
 
       <main style={{ padding: '12px 16px 20px', display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
         <SectionHeaderBox>{t('Support Winter Relief')}</SectionHeaderBox>
+
+        <BrutalCard style={{ background: '#F6E6C2', padding: '10px 12px' }} role="note">
+          <p style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
+            {t('[DEMO] Blanket and meal donations are not collected yet: nothing on this form is sent anywhere, and it stays on this phone.')}
+          </p>
+          <p style={{ margin: '6px 0 0', fontSize: 13, fontWeight: 600 }}>
+            {t('Have surplus cooked food from an event?')}{' '}
+            <Link to="/donor">{t('List it for a volunteer pickup')}</Link>
+          </p>
+        </BrutalCard>
 
         <BrutalCard>
           <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -192,7 +202,7 @@ export default function SupportRelief() {
 
         <BrutalCard variant="parchment" style={{ marginTop: 'auto', padding: '10px 12px', textAlign: 'center' }}>
           <span style={{ fontSize: 12, fontWeight: 700, color: '#0D0D0D' }}>
-            {t('Every donation matched directly to shelter needs')}
+            {t('Preview only: donations will be matched to shelter needs')}
           </span>
         </BrutalCard>
       </main>

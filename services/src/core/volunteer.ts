@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ticketFreshness } from './fresh.js';
-import { cellCentre, haversineKm, isGeohash, NEAR_PRECISION, ZONE_PRECISION, zonesAroundCell } from '../lib/geo.js';
+import { cellCentre, haversineKm, isGeohash, isValidLatLng, NEAR_PRECISION, ZONE_PRECISION, zonesAroundCell } from '../lib/geo.js';
 import { checkCode, generateCode, hashCode, newStoredCode, pseudonymize } from '../lib/handoffCode.js';
 import { canCarry, mealPointId, needsVehicle } from '../lib/food.js';
 import { decideAccept, estimateRunMs, isNightRun } from '../lib/nightRule.js';
-import type { TicketState } from '../lib/states.js';
+import { ON_RUN_STATES, type TicketState } from '../lib/states.js';
 import { requireGroup, type Principal } from './auth.js';
 import { closeTicket } from './close.js';
 import { HttpError } from './errors.js';
@@ -13,7 +13,7 @@ import { escalate } from './pipeline.js';
 import type { Deps, Ticket, Volunteer } from './ports.js';
 
 const OPEN: TicketState[] = ['matching', 'pending_second_accept'];
-const ON_RUN: TicketState[] = ['assigned', 'en_route', 'awaiting_handoff'];
+const ON_RUN = ON_RUN_STATES;
 export const MAX_CODES_PER_TICKET = 3;
 /** Inbox radius around the volunteer's coarse cell, and the most previews returned. */
 export const INBOX_RADIUS_KM = 20;
@@ -273,6 +273,23 @@ export async function progressTicket(deps: Deps, p: Principal | undefined, ticke
   if (!updated) throw new HttpError(409, 'CONFLICT');
   await clearNoMovementTimer(deps, t); // the team is moving
   return { status: to };
+}
+
+/** Writes at most this often per ticket: the phone sends about every 30 s. */
+export const POSITION_MIN_GAP_MS = 10_000;
+
+/**
+ * The team's position on a run, so coordinators can see them on the way. Only while the sender is on
+ * the team and on a run; scrubbed when the ticket closes. Never logged (exact coordinates).
+ */
+export async function reportPosition(deps: Deps, p: Principal | undefined, ticketId: string, body: Record<string, unknown>) {
+  const v = await approvedVolunteer(deps, p);
+  const { lat, lng } = body;
+  if (!isValidLatLng(lat, lng)) throw new HttpError(400, 'INVALID_LOCATION');
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t || !ON_RUN.includes(t.status) || !onTeam(t, v.volunteerId)) throw new HttpError(404, 'NOT_FOUND');
+  const saved = await deps.repo.setTeamPosition(ticketId, v.volunteerId, lat, lng as number, deps.clock.now(), POSITION_MIN_GAP_MS);
+  return { saved }; // false: sent again too soon (or the run just ended), nothing to do
 }
 
 export const dropoffPrefix = (ticketId: string) => `dropoff/${ticketId}/`;

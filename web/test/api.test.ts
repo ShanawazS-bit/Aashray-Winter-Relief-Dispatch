@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/lib/auth', () => ({ authHeaders: vi.fn(async () => ({ authorization: 'Bearer staff-token' })) }));
-const { api, ApiError, errorText, presignedPost, ERRORS } = await import('../src/lib/api');
+const { api, ApiError, errorText, presignedPost, ERRORS, cancelReport } = await import('../src/lib/api');
 const auth = await import('../src/lib/auth');
 
 const fetchMock = vi.fn();
@@ -31,6 +31,16 @@ describe('api()', () => {
     const init = fetchMock.mock.calls[0]![1];
     expect(init.headers).toEqual({ 'content-type': 'application/json', authorization: 'Bearer staff-token' });
     expect(init.body).toBe('{"a":1}');
+  });
+
+  it('a reporter cancel sends only the status token: no staff auth, no body', async () => {
+    fetchMock.mockResolvedValue(reply(200, { state: 'Resolved' }));
+    await cancelReport('r-1', 'tok');
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('http://localhost:8787/reports/r-1/cancel');
+    expect(init).toMatchObject({ method: 'POST', headers: { 'x-status-token': 'tok' }, body: undefined });
+    expect(auth.authHeaders).not.toHaveBeenCalled();
+    for (const code of ['NOT_CANCELLABLE', 'OTHERS_REPORTED', 'SAFEGUARDING_NOT_CANCELLABLE']) expect(ERRORS[code]).toBeTruthy();
   });
 
   it('maps error bodies to ApiError codes, with an HTTP_ fallback', async () => {

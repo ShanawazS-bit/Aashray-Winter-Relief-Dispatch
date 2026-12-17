@@ -338,6 +338,8 @@ export class DispatchStack extends Stack {
 
     // Images: each function gets only the prefixes it needs. Nobody but blur ever reads raw/.
     publicFn.addToRolePolicy(s3Policy(['s3:PutObject', 's3:DeleteObject'], ['raw/'])); // presign upload, delete a duplicate's photo unread
+    publicFn.addToRolePolicy(s3Policy(['s3:DeleteObject'], ['blurred/'])); // a cancelled report's photo
+    supply.grantReadWriteData(publicFn); // a cancelled report releases its supply hold (never before a volunteer accepts)
     donorFn.addToRolePolicy(s3Policy(['s3:PutObject'], ['raw/'])); // presign the tray photo upload only: never reads it
     blurFn.addToRolePolicy(s3Policy(['s3:GetObject', 's3:DeleteObject'], ['raw/']));
     blurFn.addToRolePolicy(s3Policy(['s3:PutObject'], ['blurred/']));
@@ -619,7 +621,9 @@ export class DispatchStack extends Stack {
     const reports = api.root.addResource('reports');
     reports.addMethod('POST', pub);
     reports.addResource('upload').addMethod('POST', pub);
-    reports.addResource('{id}').addResource('status').addMethod('GET', pub);
+    const oneReport = reports.addResource('{id}');
+    oneReport.addResource('status').addMethod('GET', pub);
+    oneReport.addResource('cancel').addMethod('POST', pub); // the reporter's status token; before any volunteer accepts
     for (const [name, f] of [
       ['volunteer', volunteerFn],
       ['caretaker', caretakerFn],

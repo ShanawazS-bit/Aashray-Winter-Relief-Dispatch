@@ -14,7 +14,7 @@ import {
   SectionHeaderBox,
   TopBar,
 } from '../components/ui';
-import { getReportStatus, type ReportStatusView } from '../lib/api';
+import { cancelReport, errorText, getReportStatus, type ReportStatusView } from '../lib/api';
 import { findDemoDonation } from '../lib/donations';
 import { useI18n } from '../lib/i18n';
 import { findMyReport, flushQueue, isPending } from '../lib/reports';
@@ -34,6 +34,8 @@ export default function Status() {
   const [toast, setToast] = useState<string | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
 
   const poll = usePoll<ReportStatusView | null>(
     async () => {
@@ -51,16 +53,29 @@ export default function Status() {
   );
 
   const currentState: ReportStatusView['state'] | null = isDemo
-    ? (demoDonation?.status ?? 'Resolved')
+    ? null // a demo donation never moves: nothing was sent
     : (poll.data?.state ?? (pendingOffline ? 'Received' : null));
 
   const activeStepIdx = currentState ? STEPS.indexOf(currentState) : -1;
 
   const summaryMessage = isDemo
-    ? `${demoDonation?.fullName ?? 'Rahul S.'}'s ${
-        demoDonation?.item === 'meal' ? 'sponsored meal' : 'blanket'
-      } reached a shelter in ${demoDonation?.shelterLabel ?? 'Salt Lake'}.`
+    ? `[DEMO] ${demoDonation?.item === 'meal' ? 'Meal sponsorship' : 'Blanket donation'} preview: nothing was sent.`
     : (poll.data?.message ?? 'Report logged. If others nearby have already reported, your update boosts priority.');
+
+  async function doCancel() {
+    if (!mine) return;
+    setCancelling(true);
+    try {
+      await cancelReport(reportId, mine.statusToken);
+      setToast(t('Report cancelled. Thank you for letting us know.'));
+      await poll.refresh();
+    } catch (e) {
+      setToast(t(errorText(e)));
+    } finally {
+      setCancelling(false);
+      setConfirmCancel(false);
+    }
+  }
 
   async function shareImpact() {
     const shareText = `Ashray Winter Relief: ${summaryMessage}`;
@@ -228,31 +243,40 @@ export default function Status() {
                     padding: '5px 12px',
                   }}
                 >
-                  {currentState === 'Resolved'
-                    ? `✓ ${t('Delivered • Photo Blurred for Privacy')}`
-                    : t('Protected by Privacy Blur • Pending Delivery')}
+                  {isDemo
+                    ? t('[DEMO] Nothing was sent')
+                    : currentState === 'Resolved'
+                      ? `✓ ${t('Closed • Photo deleted for privacy')}`
+                      : t('Protected by Privacy Blur')}
                 </span>
               </div>
 
               <p className="nb-muted" style={{ margin: '8px 0 0', fontWeight: 600 }}>
                 {isDemo
-                  ? `${demoDonation?.shelterLabel ?? 'Salt Lake Shelter'} • Verified by Volunteer`
+                  ? t('Donations are not collected yet. This page only shows how it will look.')
                   : t(poll.data?.message ?? 'You will not see who is helping or where. That keeps everyone safe.')}
               </p>
             </BrutalCard>
 
-            {/* POINTS & BADGES Card */}
-            <BrutalCard style={{ padding: '12px 14px' }}>
-              <div className="nb-eyebrow" style={{ color: '#0D0D0D', marginBottom: 6 }}>
-                {t('POINTS & BADGES')}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 800 }}>
-                <span aria-hidden="true">🏅</span>
-                <span>
-                  {isDemo ? '+20 pts • First Warm Night' : '+10 pts • Winter Watch Responder'}
-                </span>
-              </div>
-            </BrutalCard>
+            {!isDemo && mine && currentState === 'Received' && (
+              <BrutalCard style={{ padding: '12px 14px' }}>
+                {confirmCancel ? (
+                  <div role="group" aria-label={t('Cancel this report?')} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <p style={{ margin: 0, fontWeight: 700 }}>{t('Cancel this report? Only do this if it was sent by mistake or the person has left.')}</p>
+                    <BrutalButton variant="danger" fullWidth disabled={cancelling} onClick={() => void doCancel()}>
+                      {cancelling ? t('Cancelling…') : t('Yes, cancel it')}
+                    </BrutalButton>
+                    <BrutalButton variant="secondary" fullWidth disabled={cancelling} onClick={() => setConfirmCancel(false)}>
+                      {t('Keep it open')}
+                    </BrutalButton>
+                  </div>
+                ) : (
+                  <BrutalButton variant="secondary" fullWidth onClick={() => setConfirmCancel(true)}>
+                    {t('Cancel this report')}
+                  </BrutalButton>
+                )}
+              </BrutalCard>
+            )}
 
             {/* SHARE MY IMPACT Button */}
             <BrutalButton variant="primary" fullWidth onClick={() => void shareImpact()} style={{ fontSize: 15 }}>
@@ -263,9 +287,7 @@ export default function Status() {
             <BrutalCard variant="dashed" style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, background: 'rgba(247, 243, 233, 0.94)' }}>
               <HeartIcon size={18} style={{ flexShrink: 0, color: '#0D0D0D' }} />
               <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#524C44' }}>
-                {isDemo
-                  ? `${demoDonation?.fullName ?? 'Rahul S.'} blanket reached a shelter in ${demoDonation?.shelterLabel ?? 'Salt Lake'}.`
-                  : t(summaryMessage)}
+                {isDemo ? t('Donations are not collected yet. This page only shows how it will look.') : t(summaryMessage)}
               </p>
             </BrutalCard>
           </>

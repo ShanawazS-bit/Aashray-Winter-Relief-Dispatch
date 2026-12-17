@@ -50,11 +50,11 @@ export function TopBar({
         {mode === 'citizen' ? (
           onLoginClick ? (
             <button type="button" className="nb-pill" onClick={onLoginClick}>
-              {t('Volunteer Login')}
+              {t('Staff Login')}
             </button>
           ) : (
             <Link to={loginTo} className="nb-pill">
-              {t('Volunteer Login')}
+              {t('Staff Login')}
             </Link>
           )
         ) : (

@@ -83,6 +83,7 @@ Gotchas
 * API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.
 * A Lambda that calls a shared use case (rankForTicket, holds, timers) needs that use case's IAM and env too. In-memory tests never catch it: pin each grant in infra/test/stack.test.ts.
 * Night runs show only to verified volunteers; a live test that dispatches at night must verify its volunteers.
+* MapLibre: add sources and layers only after that map instance's style has loaded (a new instance resets it); a map error must never take down the page.
 * Vitest pulls its own Vite version: keep web/vite.config.ts out of web's tsc include.
 * Events sort key is the ticket version (vNNNNNNNNNN), not the timestamp: same-millisecond changes listed out of order. The in-memory repo hides this, so test against DynamoDB Local.
 * Filter a queue (P0, a shelter) in the query, before any cap. Filtering a capped list let newer P2 tickets hide a P0.

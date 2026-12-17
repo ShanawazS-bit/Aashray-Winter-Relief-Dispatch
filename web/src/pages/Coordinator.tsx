@@ -19,7 +19,6 @@ import {
   MapPinIcon,
   MobileShell,
   NavigationIcon,
-  PhoneCallIcon,
   TopBar,
   type BottomNavItem,
 } from '../components/ui';
@@ -66,12 +65,12 @@ const DEMO_SHELTER_PINS: Pin[] = [
   { id: 'demo-bl-1', lat: 23.3617, lng: 85.3173, kind: 'blankets', title: 'Pickup: Blankets', subtitle: 'Main Road Depot (20)' },
 ];
 
-const DEMO_VOLUNTEERS = [
-  { id: 'dv-1', name: 'Rahul S.', status: 'Available', note: 'Verified • Scooter', phone: '+91 98765 00001' },
-  { id: 'dv-2', name: 'Priya M.', status: 'Available', note: 'Verified • Bike', phone: '+91 98765 00002' },
-  { id: 'dv-3', name: 'Vikram K.', status: 'Busy', note: 'On Delivery', phone: '+91 98765 00003' },
-  { id: 'dv-4', name: 'Nisha R.', status: 'Available', note: 'NGO Partner Van', phone: '+91 98765 00004' },
-];
+/** "40 s ago", "3 min ago": how fresh a team position is. */
+function ago(at: number) {
+  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  return s < 90 ? `${s} s ago` : `${Math.round(s / 60)} min ago`;
+}
+
 
 function resolveInitialTab(param: string | null): CoordTab {
   if (param === 'shelters' || param === 'volunteers' || param === 'supply') return 'shelters';
@@ -142,10 +141,15 @@ export default function Coordinator() {
     5_000,
     [isCoordinator],
   );
+  // Also on the map: names for the teams on their way.
   const coordVolunteers = usePoll(
-    () => (isCoordinator && tab === 'shelters' ? listCoordinatorVolunteers() : Promise.resolve<VolunteerRecord[]>([])),
-    10_000,
+    () => (isCoordinator ? listCoordinatorVolunteers() : Promise.resolve<VolunteerRecord[]>([])),
+    tab === 'shelters' ? 10_000 : 30_000,
     [isCoordinator, tab],
+  );
+  const volunteerName = useCallback(
+    (id: string) => coordVolunteers.data?.find((v) => v.volunteerId === id)?.displayName ?? `Volunteer ${id.slice(0, 6)}`,
+    [coordVolunteers.data],
   );
 
   // Volunteer fallback poll for Map tab when user is an approved volunteer (non-coordinator)
@@ -188,6 +192,17 @@ export default function Coordinator() {
         title: t.food ? `Pickup: ${t.food.portions} meals` : `Pickup: ${t.triage?.headcount ?? 1} person`,
         subtitle: `${t.status} • ${t.ageMinutes}m`,
       }));
+      // Teams on their way: the last phone fix of each run (coordinators only, deleted at close).
+      const teamPins: Pin[] = (coordTickets.data ?? [])
+        .filter((t) => t.teamPosition)
+        .map((t) => ({
+          id: t.ticketId,
+          lat: t.teamPosition!.lat,
+          lng: t.teamPosition!.lng,
+          kind: 'team',
+          title: `Team: ${volunteerName(t.teamPosition!.by)}`,
+          subtitle: `${t.status.replace('_', ' ')} • ${ago(t.teamPosition!.at)}`,
+        }));
       const sPins: Pin[] = (coordSupply.data ?? []).map((s) => ({
         id: `supply:${s.itemId}`,
         lat: s.lat,
@@ -196,7 +211,7 @@ export default function Coordinator() {
         title: s.name.replace('', ''),
         subtitle: `${s.available} ${s.type === 'shelter_bed' ? 'Free Beds' : 'avail'}`,
       }));
-      return [...tPins, ...sPins];
+      return [...tPins, ...teamPins, ...sPins];
     }
 
     const coarseVolPins: Pin[] = (volTickets.data ?? []).map((t) => {
@@ -211,7 +226,14 @@ export default function Coordinator() {
       };
     });
     return [...coarseVolPins, ...DEMO_SHELTER_PINS];
-  }, [isCoordinator, coordTickets.data, coordSupply.data, volTickets.data]);
+  }, [isCoordinator, coordTickets.data, coordSupply.data, volTickets.data, volunteerName]);
+
+  // Open reports weighted by how many people: where help is needed right now.
+  const [showHeat, setShowHeat] = useState(false);
+  const heat = useMemo(
+    () => (isCoordinator && showHeat ? (coordTickets.data ?? []).map((t) => ({ lat: t.lat, lng: t.lng, weight: t.food ? 1 : (t.triage?.headcount ?? 1) })) : undefined),
+    [isCoordinator, showHeat, coordTickets.data],
+  );
 
   const handlePinSelect = useCallback(
     (id: string) => {
@@ -326,7 +348,8 @@ export default function Coordinator() {
           <>
             <div style={{ position: 'relative' }}>
               <CoordinatorMap
-                pins={mapPins}
+                pins={showHeat ? mapPins.filter((p) => p.kind !== 'ticket') : mapPins}
+                heat={heat}
                 onSelect={handlePinSelect}
                 onViewport={onViewport}
                 recenterSignal={recenterSignal}
@@ -370,6 +393,25 @@ export default function Coordinator() {
                   <MapPinIcon size={18} />
                 </button>
               </div>
+
+              {isCoordinator && (
+                <div style={{ position: 'absolute', left: 10, top: 10, zIndex: 5, display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="nb-pill"
+                    aria-pressed={showHeat}
+                    onClick={() => setShowHeat((v) => !v)}
+                    style={{ background: showHeat ? '#C24833' : '#EDDBBB', color: showHeat ? '#FFFFFF' : '#0D0D0D', fontWeight: 800 }}
+                  >
+                    {showHeat ? 'Heatmap on' : 'Heatmap'}
+                  </button>
+                  {mapPins.some((p) => p.kind === 'team') && (
+                    <span className="nb-pill" style={{ background: '#2F5D8A', color: '#FFFFFF', fontWeight: 800 }}>
+                      ➤ {mapPins.filter((p) => p.kind === 'team').length} on the way
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {coordTickets.error && (
@@ -452,39 +494,12 @@ export default function Coordinator() {
                 />
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {DEMO_VOLUNTEERS.map((v) => (
-                    <div
-                      key={v.id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        border: '2px solid #0D0D0D',
-                        borderRadius: 10,
-                        padding: '10px 12px',
-                        background: '#EDDBBB',
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 800, fontSize: 14.5 }}>{v.name}</div>
-                        <div className="nb-muted" style={{ fontSize: 11.5 }}>{v.note}</div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span className={`nb-pill ${v.status === 'Available' ? 'nb-pill--emerald' : 'nb-pill--terracotta'}`}>
-                          {v.status}
-                        </span>
-                        <a
-                          href={`tel:${v.phone.replace(/\s+/g, '')}`}
-                          aria-label={`Call ${v.name}`}
-                          className="nb-stepper-btn"
-                          style={{ width: 38, height: 38, minHeight: 38 }}
-                        >
-                          <PhoneCallIcon size={16} />
-                        </a>
-                      </div>
-                    </div>
-                  ))}
+                  <p className="nb-muted" style={{ margin: 0, fontSize: 13 }}>
+                    Coordinators see and approve volunteers, track teams on their way, and close reports.
+                  </p>
+                  <BrutalButton variant="pine" fullWidth onClick={() => setLoginOpen(true)}>
+                    Sign in as Coordinator
+                  </BrutalButton>
                 </div>
               )}
             </BrutalCard>
@@ -623,7 +638,7 @@ export default function Coordinator() {
                               onClick={() => setCloseTarget(t)}
                               style={{ minHeight: 40, fontSize: 13 }}
                             >
-                              Reject / Close
+                              Cancel / Close
                             </BrutalButton>
                           </div>
                         </div>
@@ -695,6 +710,11 @@ export default function Coordinator() {
             void coordTickets.refresh();
           }}
           onToast={(msg, tone) => setToast({ msg, tone })}
+          onCancelTicket={(t) => {
+            setDetailId(null);
+            setCloseTarget(t);
+          }}
+          volunteerName={volunteerName}
         />
       )}
 
@@ -881,13 +901,17 @@ function CoordinatorVolunteersList({
 function TicketDetailModal({
   ticketId,
   onClose,
-  onChanged,
-  onToast,
+  onChanged: _onChanged,
+  onToast: _onToast,
+  onCancelTicket,
+  volunteerName,
 }: {
   ticketId: string;
   onClose: () => void;
   onChanged: () => void;
   onToast: (msg: string, tone: 'error' | 'success') => void;
+  onCancelTicket: (t: CoordinatorTicketView) => void;
+  volunteerName: (id: string) => string;
 }) {
   const { data: t, error } = usePoll<CoordinatorTicketDetail>(() => getCoordinatorTicket(ticketId), 5_000, [ticketId]);
 
@@ -927,7 +951,20 @@ function TicketDetailModal({
               <div><strong>Status:</strong> {t.status} {t.escalationReason ? `(${t.escalationReason})` : ''}</div>
               <div><strong>Coords:</strong> {t.lat.toFixed(5)}, {t.lng.toFixed(5)}</div>
               <div><strong>Headcount:</strong> {t.triage?.headcount ?? '—'} • <strong>Landmarks:</strong> {t.triage?.landmarks.join(', ') || '—'}</div>
-              {t.supplyHold && <div><strong>Supply Hold:</strong> {t.supplyHold.name} ×{t.supplyHold.quantity}</div>}
+              {t.supplyHold && (
+                <div>
+                  <strong>Supply Hold:</strong> {t.supplyHold.name} ×{t.supplyHold.quantity}
+                  {t.supplyHold.needsReconfirm && ' • count is old: phone the shelter to confirm'}
+                </div>
+              )}
+              {t.nightRun && <div><strong>Night run:</strong> needs two verified volunteers or a verified partner vehicle</div>}
+              {t.team && t.team.length > 0 && <div><strong>Team:</strong> {t.team.map(volunteerName).join(', ')}</div>}
+              {t.teamPosition && (
+                <div>
+                  <strong>Team position:</strong> {t.teamPosition.lat.toFixed(5)}, {t.teamPosition.lng.toFixed(5)} • {ago(t.teamPosition.at)} (from{' '}
+                  {volunteerName(t.teamPosition.by)})
+                </div>
+              )}
               {t.food && (
                 <div>
                   <strong>Food:</strong> {t.food.portions} {t.food.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels' : 'packed meals'}
@@ -939,21 +976,8 @@ function TicketDetailModal({
             </div>
 
             {!['helped', 'declined', 'not_found', 'closed_by_coordinator'].includes(t.status) && (
-              <BrutalButton
-                variant="pine"
-                fullWidth
-                onClick={async () => {
-                  try {
-                    await closeCoordinatorTicket(t.ticketId, 'HANDED_TO_AUTHORITIES');
-                    onChanged();
-                    onToast(`Closed #${t.ticketId.slice(0, 8)}.`, 'success');
-                    onClose();
-                  } catch (err) {
-                    onToast(errorText(err), 'error');
-                  }
-                }}
-              >
-                Close: Handed to Authorities
+              <BrutalButton variant="primary" fullWidth onClick={() => onCancelTicket(t)}>
+                Cancel / close report…
               </BrutalButton>
             )}
 

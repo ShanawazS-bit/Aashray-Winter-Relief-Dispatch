@@ -509,3 +509,83 @@ describe('API shape', () => {
     expect(JSON.stringify(d.notifier.sent)).not.toMatch(/local-|28\.6|77\.2/);
   });
 });
+
+describe('live team position (coordinators see the team on the way)', () => {
+  const SPOT = { lat: 23.351, lng: 85.312 };
+  async function onRun(at: { lat?: number; lng?: number } = {}) {
+    const r = await report(at);
+    expect((await call('POST', `/volunteer/tickets/${r.reportId}/accept`, {}, vol('vol-fake-asha'))).body).toEqual({ status: 'assigned' });
+    return r;
+  }
+  const pos = (id: string, who = 'vol-fake-asha', at = SPOT) => call('POST', `/volunteer/tickets/${id}/position`, at, vol(who));
+  const coordView = async (id: string) => (await call('GET', `/coordinator/tickets/${id}`, {}, COORD)).body as { teamPosition?: { lat: number; by: string; at: number } };
+
+  it('only the team, only on a run; at most every 10 s; coordinators see it, no one else does', async () => {
+    const r = await onRun();
+    expect((await pos(r.reportId)).body).toEqual({ saved: true });
+    expect((await coordView(r.reportId)).teamPosition).toMatchObject({ ...SPOT, by: 'vol-fake-asha', at: clock.now() });
+    expect((await pos(r.reportId)).body).toEqual({ saved: false }); // too soon
+    clock.advance(10_000);
+    expect((await pos(r.reportId, 'vol-fake-asha', { lat: 23.36, lng: 85.32 })).body).toEqual({ saved: true });
+    expect((await coordView(r.reportId)).teamPosition!.lat).toBe(23.36);
+
+    expect((await pos(r.reportId, 'vol-fake-ravi')).status).toBe(404); // not on the team
+    expect((await pos(r.reportId, 'vol-fake-asha', { lat: 200, lng: 85 })).body).toEqual({ error: 'INVALID_LOCATION' });
+    // Never in the volunteer's own views, the reporter's view, or the public list.
+    expect(JSON.stringify((await call('GET', `/volunteer/tickets/${r.reportId}`, {}, vol('vol-fake-asha'))).body)).not.toContain('teamPosition');
+    expect(JSON.stringify(await r.status())).not.toContain('teamPosition');
+  });
+
+  it('is scrubbed when the run closes, and a withdrawn team no longer shows', async () => {
+    const r = await onRun();
+    await pos(r.reportId);
+    await call('POST', `/volunteer/tickets/${r.reportId}/withdraw`, {}, vol('vol-fake-asha'));
+    expect((await coordView(r.reportId)).teamPosition).toBeUndefined();
+    expect((await pos(r.reportId)).status).toBe(404);
+
+    const r2 = await onRun({ lat: 23.37, lng: 85.33 }); // elsewhere, or dedupe merges it into the first
+    await pos(r2.reportId);
+    await call('POST', `/coordinator/tickets/${r2.reportId}/close`, { reason: 'OTHER' }, COORD);
+    expect((await d.repo.getTicket(r2.reportId))!.teamPosition).toBeUndefined();
+  });
+
+  it('never makes a status change fail: no version bump', async () => {
+    const r = await onRun();
+    const v = (await d.repo.getTicket(r.reportId))!.version;
+    await pos(r.reportId);
+    expect((await d.repo.getTicket(r.reportId))!.version).toBe(v);
+    expect((await call('POST', `/volunteer/tickets/${r.reportId}/progress`, { to: 'en_route' }, vol('vol-fake-asha'))).body).toEqual({ status: 'en_route' });
+  });
+});
+
+describe('reporter cancels their own report', () => {
+  const cancel = (r: { reportId: string; statusToken: string }, token = r.statusToken) =>
+    call('POST', `/reports/${r.reportId}/cancel`, {}, undefined, { 'x-status-token': token });
+
+  it('before a volunteer accepts: closed, hold released, photos deleted, reporter sees Resolved', async () => {
+    const r = await report();
+    const { itemId, available } = await heldAvailable(r.reportId);
+    expect((await cancel(r)).body).toMatchObject({ state: 'Resolved' });
+    const t = (await d.repo.getTicket(r.reportId))!;
+    expect(t).toMatchObject({ status: 'closed_by_coordinator', closeReason: 'REPORTER_CANCELLED' });
+    expect(d.repo.supply.get(itemId)!.available).toBe(available + 1);
+    expect(await d.images.exists(`blurred/${r.reportId}.jpg`)).toBe(false);
+    expect((await d.repo.listEvents(r.reportId)).at(-1)).toMatchObject({ actorRole: 'reporter', reasonCode: 'REPORTER_CANCELLED' });
+    expect((await call('GET', `/volunteer/tickets?near=${NEAR}`, {}, vol('vol-fake-asha'))).body).toEqual([]);
+  });
+
+  it('refuses a wrong token, a run a volunteer accepted, a report others made too, and a safeguarding case', async () => {
+    const r = await report();
+    expect((await cancel(r, 'x'.repeat(43))).status).toBe(404);
+    await call('POST', `/volunteer/tickets/${r.reportId}/accept`, {}, vol('vol-fake-asha'));
+    expect((await cancel(r)).body).toEqual({ error: 'NOT_CANCELLABLE' });
+
+    const first = await report({ lat: 23.37, lng: 85.33 });
+    const second = await report({ lat: 23.37, lng: 85.33 }); // a duplicate: merged into the first ticket
+    expect((await cancel(first)).body).toEqual({ error: 'OTHERS_REPORTED' });
+    expect((await cancel(second)).body).toEqual({ error: 'OTHERS_REPORTED' });
+
+    const child = await report({ lat: 23.30, lng: 85.36, childConcern: true });
+    expect((await cancel(child)).body).toEqual({ error: 'SAFEGUARDING_NOT_CANCELLABLE' });
+  });
+});

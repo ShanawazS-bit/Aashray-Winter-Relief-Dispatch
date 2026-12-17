@@ -23,6 +23,9 @@ export const TICKET_STATES = [
 
 export type TicketState = (typeof TICKET_STATES)[number];
 
+/** A team is on its way or at the handoff. */
+export const ON_RUN_STATES: TicketState[] = ['assigned', 'en_route', 'awaiting_handoff'];
+
 export const TERMINAL_STATES: ReadonlySet<TicketState> = new Set([
   'helped',
   'declined',

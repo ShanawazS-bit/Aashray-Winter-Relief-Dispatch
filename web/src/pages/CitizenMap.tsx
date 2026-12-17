@@ -12,6 +12,7 @@ import {
 } from '../components/ui';
 import { useI18n } from '../lib/i18n';
 
+// shortcut: fixed [FAKE] sample counts, not the live stock caretakers set; upgrade with a public names-and-counts endpoint.
 const DEMO_SHELTERS = [
   { name: 'Morabadi Night Shelter', area: 'Ranchi North', beds: 6, bulkMeals: true },
   { name: 'Namkum Rain Basera', area: 'Ranchi South-East', beds: 4, bulkMeals: true },
@@ -42,11 +43,15 @@ export default function CitizenMap() {
           </div>
         </BrutalCard>
 
+        <p className="nb-muted" style={{ margin: 0, fontSize: 12.5, fontWeight: 700 }}>
+          {t('Sample data for the demo: these shelters and counts are not real.')}
+        </p>
+
         {DEMO_SHELTERS.map((s) => (
           <BrutalCard key={s.name} style={{ padding: '13px 14px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
               <div>
-                <div style={{ fontWeight: 800, fontSize: 15 }}>{s.name}</div>
+                <div style={{ fontWeight: 800, fontSize: 15 }}>[FAKE] {s.name}</div>
                 <div className="nb-muted">{s.area}</div>
               </div>
               <span className="nb-pill nb-pill--emerald">
@@ -62,7 +67,7 @@ export default function CitizenMap() {
         ))}
 
         <BrutalButton variant="pine" fullWidth onClick={() => setLoginOpen(true)}>
-          {t('Volunteer Login')} / Live Dispatch Map
+          {t('Staff Login')} / Live Dispatch Map
         </BrutalButton>
       </main>
 

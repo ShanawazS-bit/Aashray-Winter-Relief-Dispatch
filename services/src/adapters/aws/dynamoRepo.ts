@@ -17,7 +17,7 @@ import { log } from '../../lib/log.js';
 import type { VehicleType } from '../../lib/food.js';
 import { planAcrossShards, shardKey, splitIntoShards, type ShardTake } from '../../lib/shards.js';
 import type { SupplyItem } from '../../lib/match.js';
-import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
+import { ACTIVE_STATES, ON_RUN_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
 import type { ChatSession, CreateResult, ReportRecord, Repo, Ticket, TicketEvent, TransitionArgs, Volunteer } from '../../core/ports.js';
 
 type TxItem = NonNullable<TransactWriteCommandInput['TransactItems']>[number];
@@ -411,6 +411,25 @@ export class DynamoRepo implements Repo {
       return strip<Ticket>(r.Attributes);
     } catch (e) {
       if (isCondFail(e)) return undefined;
+      throw e;
+    }
+  }
+
+  async setTeamPosition(ticketId: string, volunteerId: string, lat: number, lng: number, nowMs: number, minGapMs: number) {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.t.tickets,
+          Key: { pk: ticketId },
+          UpdateExpression: 'SET teamPosition = :p',
+          ConditionExpression: `contains(#team, :v) AND #s IN (${ON_RUN_STATES.map((_, i) => `:s${i}`).join(', ')}) AND (attribute_not_exists(teamPosition) OR teamPosition.#at <= :cut)`,
+          ExpressionAttributeNames: { '#team': 'team', '#s': 'status', '#at': 'at' },
+          ExpressionAttributeValues: { ':p': { lat, lng, at: nowMs, by: volunteerId }, ':v': volunteerId, ':cut': nowMs - minGapMs, ...Object.fromEntries(ON_RUN_STATES.map((s, i) => [`:s${i}`, s])) },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
       throw e;
     }
   }

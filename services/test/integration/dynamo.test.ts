@@ -369,6 +369,21 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     expect((await repo.listEvents(reportId)).map((e) => e.toState)).toEqual(expect.arrayContaining(['received', 'assigned', 'declined']));
   }, 60_000);
 
+  it('team position: only a team member on a run, at most every minGap, never bumps the version', async () => {
+    const t = ticket({ status: 'en_route', team: ['vol-a', 'vol-b'] });
+    await repo.createTicketWithLocks(t, [], 0, ev(t));
+    expect(await repo.setTeamPosition(t.ticketId, 'vol-a', 23.35, 85.31, ist(14), 10_000)).toBe(true);
+    expect(await repo.setTeamPosition(t.ticketId, 'vol-b', 23.36, 85.31, ist(14) + 5_000, 10_000)).toBe(false); // too soon
+    expect(await repo.setTeamPosition(t.ticketId, 'vol-b', 23.36, 85.31, ist(14) + 10_000, 10_000)).toBe(true);
+    expect(await repo.setTeamPosition(t.ticketId, 'vol-x', 23.36, 85.31, ist(15), 10_000)).toBe(false); // not on the team
+    const got = (await repo.getTicket(t.ticketId))!;
+    expect(got.teamPosition).toEqual({ lat: 23.36, lng: 85.31, at: ist(14) + 10_000, by: 'vol-b' });
+    expect(got.version).toBe(t.version);
+    const done = ticket({ status: 'helped', team: ['vol-a'] });
+    await repo.createTicketWithLocks(done, [], 0, ev(done));
+    expect(await repo.setTeamPosition(done.ticketId, 'vol-a', 23.35, 85.31, ist(14), 10_000)).toBe(false); // not on a run
+  });
+
   it('stock counts: set free beds across shards in one transaction; never on a hold row or a missing item', async () => {
     const BIG = 'shelter-fake-big';
     expect(await repo.setSupplyStock(BIG, 23, true, ist(15))).toBe(true);

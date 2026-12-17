@@ -2,8 +2,9 @@ import { clampCapturedAt } from '../lib/freshness.js';
 import { COARSE_PRECISION, dedupeCells, geohash, isValidLatLng, ZONE_PRECISION } from '../lib/geo.js';
 import { hashToken } from '../lib/handoffCode.js';
 import { log } from '../lib/log.js';
-import { reporterView, type ReporterView } from '../lib/states.js';
+import { reporterView, type ReporterView, type TicketState } from '../lib/states.js';
 import { parseTaps } from '../lib/triage.js';
+import { closeTicket } from './close.js';
 import { HttpError } from './errors.js';
 import { alertCoordinators } from './pipeline.js';
 import type { Deps, Ticket } from './ports.js';
@@ -137,4 +138,28 @@ export async function getStatus(deps: Deps, reportId: string, token: string | un
   const ticket = await deps.repo.getTicket(report.ticketId);
   if (!ticket) throw new HttpError(404, 'NOT_FOUND');
   return reporterView(ticket.status, report.createdAt, deps.clock.now());
+}
+
+/** Before any volunteer accepts. After that a team is moving: the reporter calls 112 or the helplines instead. */
+const CANCELLABLE: TicketState[] = ['received', 'triaged', 'matching', 'stale', 'escalated'];
+
+/**
+ * The reporter withdraws their own report (sent by mistake, the person has left). Only a report that is
+ * the ticket's only one (never closes what others reported too), never a safeguarding case (it stays
+ * with a coordinator), and only before a volunteer has accepted.
+ */
+export async function cancelReport(deps: Deps, reportId: string, token: string | undefined) {
+  if (!UUID.test(reportId) || !token) throw new HttpError(404, 'NOT_FOUND');
+  const report = await deps.repo.getReport(reportId);
+  if (!report || report.statusTokenHash !== hashToken(token)) throw new HttpError(404, 'NOT_FOUND');
+  const t = await deps.repo.getTicket(report.ticketId);
+  if (!t) throw new HttpError(404, 'NOT_FOUND');
+  if (t.safeguarding) throw new HttpError(409, 'SAFEGUARDING_NOT_CANCELLABLE');
+  if (t.ticketId !== reportId || t.reportCount !== 1) throw new HttpError(409, 'OTHERS_REPORTED');
+  if (!CANCELLABLE.includes(t.status) || t.team?.length || t.firstAcceptorId) throw new HttpError(409, 'NOT_CANCELLABLE');
+  const closed = await closeTicket(deps, t, 'closed_by_coordinator', { actorRole: 'reporter', actorPseudoId: 'reporter', reasonCode: 'REPORTER_CANCELLED' }, {
+    consumeSupply: false,
+  });
+  if (!closed) throw new HttpError(409, 'CONFLICT'); // it moved on meanwhile (a volunteer accepted): ask again
+  return reporterView(closed.status, report.createdAt, deps.clock.now());
 }

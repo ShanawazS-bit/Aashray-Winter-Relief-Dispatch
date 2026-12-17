@@ -2,7 +2,7 @@ import type { Principal } from './auth.js';
 import * as C from './coordinator.js';
 import { HttpError } from './errors.js';
 import type { Deps } from './ports.js';
-import { getStatus, requestUpload, submitReport } from './report.js';
+import { cancelReport, getStatus, requestUpload, submitReport } from './report.js';
 import * as F from './food.js';
 import * as S from './supply.js';
 import * as V from './volunteer.js';
@@ -50,6 +50,7 @@ export const ROUTES: Route[] = [
     pattern: new RegExp(`^/reports/${ID}/status$`),
     handler: (d, r, [id]) => getStatus(d, id!, r.headers['x-status-token']),
   },
+  { group: 'public', method: 'POST', pattern: new RegExp(`^/reports/${ID}/cancel$`), handler: (d, r, [id]) => cancelReport(d, id!, r.headers['x-status-token']) },
 
   { group: 'donor', method: 'POST', pattern: /^\/donor\/register$/, handler: (d, r) => F.registerDonor(d, r.principal, r.body) },
   { group: 'donor', method: 'GET', pattern: /^\/donor\/me$/, handler: (d, r) => F.getDonorMe(d, r.principal) },
@@ -67,6 +68,7 @@ export const ROUTES: Route[] = [
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/accept$`), handler: (d, r, [id]) => V.acceptTicket(d, r.principal, id!) },
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/withdraw$`), handler: (d, r, [id]) => V.withdrawFromTicket(d, r.principal, id!) },
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/progress$`), handler: (d, r, [id]) => V.progressTicket(d, r.principal, id!, r.body) },
+  { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/position$`), handler: (d, r, [id]) => V.reportPosition(d, r.principal, id!, r.body) },
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/dropoff-upload$`), handler: (d, r, [id]) => V.requestDropoffUpload(d, r.principal, id!) },
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/close$`), handler: (d, r, [id]) => V.closeByVolunteer(d, r.principal, id!, r.body) },
 

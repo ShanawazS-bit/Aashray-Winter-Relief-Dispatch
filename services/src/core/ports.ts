@@ -55,6 +55,8 @@ export interface Ticket {
   supplyHold?: SupplyHoldRef;
   firstAcceptorId?: string;
   team?: string[];
+  /** The team's last position on a run, from the volunteer's phone. Coordinators only; scrubbed at close. */
+  teamPosition?: { lat: number; lng: number; at: number; by: string };
   /** Wave dispatch: the last wave sent, and who has been pinged (never shown to volunteers). */
   wave?: number;
   notifiedIds?: string[];
@@ -207,6 +209,11 @@ export interface Repo {
   listSupplyInZones(zones: string[], opts?: { dispatchableAt?: number }): Promise<SupplyItem[]>;
   /** One supply item (sharded stock summed), or undefined. */
   getSupply(itemId: string): Promise<SupplyItem | undefined>;
+  /**
+   * A team member's position while on a run. No version bump (it is not a status change, and must
+   * never make a state change fail). False when not on the team, not on a run, or sent within minGapMs.
+   */
+  setTeamPosition(ticketId: string, volunteerId: string, lat: number, lng: number, nowMs: number, minGapMs: number): Promise<boolean>;
   /**
    * A caretaker's or coordinator's count: set free stock (spread over shards in one transaction) and
    * mark it confirmed now. Runs already holding stock keep their hold. False if the item does not exist.

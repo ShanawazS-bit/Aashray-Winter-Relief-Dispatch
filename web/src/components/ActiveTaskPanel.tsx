@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   closeVolunteerTicket,
   compressImageToJpeg,
   errorText,
   getVolunteerTicket,
   progressVolunteerTicket,
+  reportVolunteerPosition,
   requestDropoffUpload,
   uploadPresignedJpeg,
   withdrawVolunteerTicket,
@@ -26,6 +27,35 @@ import {
 const gmapsDirUrl = (lat: number, lng: number) =>
   `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
 
+const SHARE_EVERY_MS = 30_000;
+
+/**
+ * While the team is on its way or at the handoff, send the phone's position about every 30 s so
+ * coordinators can see the team. Only coordinators see it; the server deletes it when the run closes.
+ */
+function useSharePosition(ticketId: string, active: boolean) {
+  const [state, setState] = useState<'off' | 'sharing' | 'denied' | 'unavailable'>('off');
+  useEffect(() => {
+    if (!active) return setState('off');
+    if (!('geolocation' in navigator)) return setState('unavailable');
+    let last = 0;
+    const id = navigator.geolocation.watchPosition(
+      (p) => {
+        setState('sharing');
+        if (Date.now() - last < SHARE_EVERY_MS) return;
+        last = Date.now();
+        void reportVolunteerPosition(ticketId, p.coords.latitude, p.coords.longitude).catch(() => {
+          last = 0; // try again with the next fix
+        });
+      },
+      (e) => setState(e.code === e.PERMISSION_DENIED ? 'denied' : 'unavailable'),
+      { enableHighAccuracy: true, maximumAge: 15_000, timeout: 30_000 },
+    );
+    return () => navigator.geolocation.clearWatch(id);
+  }, [ticketId, active]);
+  return state;
+}
+
 export interface ActiveTaskPanelProps {
   ticketId: string;
   onFinished: (message: string) => void;
@@ -43,6 +73,7 @@ export function ActiveTaskPanel({ ticketId, onFinished }: ActiveTaskPanelProps) 
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ msg: string; tone: 'error' | 'success' } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const sharing = useSharePosition(ticketId, !!t?.assignedToMe && (t.status === 'en_route' || t.status === 'awaiting_handoff'));
 
   async function handleProgress(to: 'en_route' | 'awaiting_handoff') {
     setBusy(true);
@@ -162,6 +193,16 @@ export function ActiveTaskPanel({ ticketId, onFinished }: ActiveTaskPanelProps) 
           ASSIGNED TASK • {statusLabel}
         </span>
       </div>
+
+      {sharing !== 'off' && (
+        <p role="status" className="nb-muted" style={{ margin: 0, fontSize: 12.5, fontWeight: 700, textAlign: 'center' }}>
+          {sharing === 'sharing'
+            ? 'Sharing your location with coordinators while on this run. It is deleted when the run closes.'
+            : sharing === 'denied'
+              ? 'Location is off for this site, so coordinators cannot see your team on the map. The run still works.'
+              : 'Your location is not available right now. The run still works.'}
+        </p>
+      )}
 
       {/* Quick Progress Transition Buttons */}
       <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 8 }}>

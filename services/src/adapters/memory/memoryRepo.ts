@@ -1,7 +1,7 @@
 import type { VehicleType } from '../../lib/food.js';
 import type { SupplyItem } from '../../lib/match.js';
 import { ZONE_PRECISION } from '../../lib/geo.js';
-import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
+import { ACTIVE_STATES, ON_RUN_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
 import type {
   ChatSession,
   CreateResult,
@@ -149,6 +149,14 @@ export class MemoryRepo implements Repo {
     t.version += 1;
     t.updatedAt = nowMs;
     return clone(t);
+  }
+
+  async setTeamPosition(ticketId: string, volunteerId: string, lat: number, lng: number, nowMs: number, minGapMs: number) {
+    const t = this.tickets.get(ticketId);
+    if (!t || !t.team?.includes(volunteerId) || !ON_RUN_STATES.includes(t.status)) return false;
+    if (t.teamPosition && t.teamPosition.at > nowMs - minGapMs) return false;
+    t.teamPosition = { lat, lng, at: nowMs, by: volunteerId };
+    return true;
   }
 
   async listSupplyInZones(zones: string[], opts: { dispatchableAt?: number } = {}) {

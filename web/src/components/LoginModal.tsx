@@ -69,7 +69,7 @@ export function VolunteerLoginModal({ open, onClose, preferredRole }: { open: bo
   if (AUTH_MODE === 'dev') {
     const filtered = preferredRole ? DEV_USERS.filter((u) => u.role === preferredRole) : DEV_USERS;
     return (
-      <BrutalModal open={open} onClose={onClose} badge="DEV AUTH" title={t('Volunteer Login')}>
+      <BrutalModal open={open} onClose={onClose} badge="DEV AUTH" title={t('Staff Login')}>
         <p className="nb-muted" style={{ marginTop: 0 }}>
           Local dev mode: pick a fake identity to set <code>x-dev-user</code> &amp; <code>x-dev-role</code>.
         </p>
@@ -223,7 +223,7 @@ export function CitizenMenuSheet({ open, onClose, onOpenLogin }: { open: boolean
             onOpenLogin();
           }}
         >
-          {t('Volunteer Login')} / Staff Portal
+          {t('Staff Login')} / Staff Portal
         </BrutalButton>
       </div>
     </BottomSheet>

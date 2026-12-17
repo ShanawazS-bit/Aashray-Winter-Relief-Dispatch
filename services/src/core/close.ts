@@ -4,7 +4,7 @@ import type { TicketState } from '../lib/states.js';
 import type { Deps, Ticket, TicketEvent } from './ports.js';
 
 /** Fields that must not survive a terminal state. */
-const SCRUB: (keyof Ticket)[] = ['taskToken', 'handoff', 'rawImageKey', 'blurredImageKey', 'dropoffPhotoKey', 'firstAcceptorId'];
+const SCRUB: (keyof Ticket)[] = ['taskToken', 'handoff', 'rawImageKey', 'blurredImageKey', 'dropoffPhotoKey', 'firstAcceptorId', 'teamPosition'];
 
 /**
  * Move a ticket to a terminal state, atomically truncating GPS to the geohash-6 centre

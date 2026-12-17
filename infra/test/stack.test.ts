@@ -95,6 +95,14 @@ describe('infrastructure rules', () => {
     }
   });
 
+  it('the reporter cancel route is public, and the public Lambda never touches volunteers', () => {
+    const paths = Object.values(t.findResources('AWS::ApiGateway::Resource')).map((r) => r.Properties.PathPart);
+    expect(paths).toContain('cancel');
+    const pub = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('PublicApiServiceRoleDefaultPolicy'))![1]);
+    expect(pub).not.toMatch(/Volunteers/); // a cancel is refused once any volunteer is involved
+    expect(pub).not.toMatch(/"s3:GetObject"/);
+  });
+
   it('protects the API with WAF', () => {
     t.resourceCountIs('AWS::WAFv2::WebACLAssociation', 1);
     t.hasResourceProperties('AWS::WAFv2::WebACL', { Scope: 'REGIONAL' });
