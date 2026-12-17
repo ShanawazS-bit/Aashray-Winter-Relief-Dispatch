@@ -131,7 +131,7 @@ Optional: `npx cdk deploy -c alertEmail=you@example.org` subscribes an address t
 
 ## Food rescue
 
-Caterers sign up as food donors (a coordinator approves them) and list surplus food: packaging, portions, pickup point and a photo of the packed trays. A caterer can also book ahead ("ready later", for example when a wedding ends) and tap Food ready with the tray photo when it's packed; nothing is dispatched before that. The volunteer judges the food at pickup, and food not picked up within 3 hours (a placeholder) is not sent. Individual packs can go with any volunteer. Bulk vessels go only with a volunteer whose coordinator-checked vehicle is a car or van, and only to a shelter kitchen or hunger spot that can serve them. 
+Caterers sign up as food donors (a coordinator approves them) and list surplus food: packaging, portions, pickup point and a photo of the packed trays. A caterer can also book ahead ("ready later", for example when a wedding ends) and tap Food ready with the tray photo when it's packed; nothing is dispatched before that. The volunteer judges the food at pickup, and food not matched to a volunteer within 3 hours of being ready (a placeholder) is not sent. The cutoff applies at matching; a volunteer who has already accepted is not stopped by it. Individual packs can go with any volunteer. Bulk vessels go only with a volunteer whose coordinator-checked vehicle is a car or van, and only to a shelter kitchen or hunger spot that can serve them. 
 
 ## WhatsApp
 

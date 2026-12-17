@@ -117,4 +117,14 @@ describe('Cloud API messenger', () => {
     const big = fakeFetch('https://lookaside.fbsbx.com/x', 17 * 1024 * 1024);
     await expect(new CloudApiMessenger(PHONE_ID, async () => S, images, 'v26.0', big.f).saveMedia('m1', 'raw/z.jpg')).rejects.toThrow('too large');
   });
+
+  it('reports only Meta\'s error code on a failed send, never the message that can echo the number', async () => {
+    const err = { error: { message: 'Recipient +919811100001 not in allowed list', type: 'OAuthException', code: 131030, error_subcode: 2494010 } };
+    const f = (async () => new Response(JSON.stringify(err), { status: 400 })) as typeof fetch;
+    const p = new CloudApiMessenger(PHONE_ID, async () => S, new MemoryImageStore(), 'v26.0', f).send('+919811100001', 'x');
+    await expect(p).rejects.toThrow('Graph API 400 code=131030 subcode=2494010 type=OAuthException');
+    await expect(p).rejects.not.toThrow(/9811100001|allowed/);
+    const junk = (async () => new Response('<html>', { status: 500 })) as typeof fetch;
+    await expect(new CloudApiMessenger(PHONE_ID, async () => S, new MemoryImageStore(), 'v26.0', junk).send('+919811100001', 'x')).rejects.toThrow('Graph API 500 code=- subcode=- type=-');
+  });
 });

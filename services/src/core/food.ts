@@ -3,7 +3,7 @@
  * report (blur the tray photo, check, match, waves, accept, verified handoff), but matched to a
  * meal point instead of a person. Donors see only their own listings and three states.
  */
-import { geohash, COARSE_PRECISION, ZONE_PRECISION } from '../lib/geo.js';
+import { cellCentre, geohash, COARSE_PRECISION, ZONE_PRECISION } from '../lib/geo.js';
 import { PICKUP_WINDOW_MS, validateListing } from '../lib/food.js';
 import { log } from '../lib/log.js';
 import { pseudonymize } from '../lib/handoffCode.js';
@@ -91,9 +91,12 @@ export async function postListing(deps: Deps, donor: Volunteer, id: string, body
   if (existing) {
     if (existing.donorId !== donor.volunteerId) throw new HttpError(409, 'LISTING_EXISTS');
     if (existing.status === 'received') await deps.workflow.start(id, 0, false); // replay: make sure it started
+    if (existing.status === 'booked') await armBooking(deps, existing); // replay: make sure it can expire
     return listed(existing);
   }
   const booked = body.readyAt !== undefined;
+  // Timer before the booking: if it cannot be written there is no booking; a timer with no booking is a no-op.
+  if (booked) await deps.timers.set(bookingTimerName(id), food.safeUntil, { kind: 'booking_expiry', ticketId: id });
 
   const ticket: Ticket = {
     ticketId: id,
@@ -128,8 +131,7 @@ export async function postListing(deps: Deps, donor: Volunteer, id: string, body
     reasonCode: booked ? 'FOOD_BOOKED' : 'FOOD_LISTED',
   });
   if (!created) throw new HttpError(409, 'LISTING_EXISTS');
-  if (booked) await deps.timers.set(bookingTimerName(id), food.safeUntil, { kind: 'booking_expiry', ticketId: id });
-  else await deps.workflow.start(id, 0, false);
+  if (!booked) await deps.workflow.start(id, 0, false);
   log.info(booked ? 'food booked' : 'food listed', { ticketId: id, count: food.portions });
   return listed(ticket);
 }
@@ -167,12 +169,17 @@ export async function markReady(deps: Deps, p: Principal | undefined, id: string
 }
 
 /** Timer: a booking nobody marked ready closes; its photo (if any) is deleted unread. */
+const armBooking = (deps: Deps, t: Ticket) => deps.timers.set(bookingTimerName(t.ticketId), t.food!.safeUntil, { kind: 'booking_expiry', ticketId: t.ticketId });
+
 export async function expireBooking(deps: Deps, id: string) {
+  const t = await deps.repo.getTicket(id);
+  if (!t) return; // its booking was never written
+  const c = cellCentre(t.geohash6); // the food never moved: keep only the ~1.2 km cell, not the caterer's exact spot
   const closed = await deps.repo.transition({
     ticketId: id,
     from: ['booked'],
     to: 'closed_by_coordinator',
-    set: { closeReason: 'BOOKING_EXPIRED' },
+    set: { closeReason: 'BOOKING_EXPIRED', lat: c.lat, lng: c.lng, geohash7: geohash(c.lat, c.lng, 7) },
     event: { actorRole: 'system', actorPseudoId: 'system', reasonCode: 'BOOKING_EXPIRED' },
     nowMs: deps.clock.now(),
   });
@@ -197,6 +204,8 @@ export async function listDonorListings(deps: Deps, p: Principal | undefined) {
       state,
       readyAt: t.food?.readyAt ?? null,
       booked,
+      // Food ready moved it but the run did not start (a transient failure): let the donor send it again.
+      retryReady: t.status === 'received',
       deliveredAt: delivered ? t.updatedAt : null,
       message: booked
         ? 'Booked. When the food is packed, add the tray photo and tap Food ready. Nothing is sent before that.'

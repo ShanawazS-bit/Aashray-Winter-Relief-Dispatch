@@ -110,6 +110,9 @@ async function postRaw(upload: Upload, body: Uint8Array | string, over: Record<s
 }
 
 /** A report with a chosen photo body (for blur-gate tests). */
+/** A spot 3-6 km from RANCHI in a random direction: no open ticket within dedupe range. */
+const freshSpot = () => ({ lat: RANCHI.lat + (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.03), lng: RANCHI.lng + (Math.random() < 0.5 ? -1 : 1) * (0.03 + Math.random() * 0.03) });
+
 async function reportWith(bytes: Uint8Array, at = RANCHI) {
   const reportId = randomUUID();
   const statusToken = randomBytes(32).toString('base64url');
@@ -117,7 +120,7 @@ async function reportWith(bytes: Uint8Array, at = RANCHI) {
   expect((await postRaw(up.upload, bytes)).status).toBe(204);
   const sub = await http('POST', '/reports', { body: { reportId, statusToken, ...at, capturedAt: Date.now(), childConcern: false } });
   expect(sub.status, JSON.stringify(sub.body)).toBe(200);
-  const ticketId = (sub.body as unknown as { ticketId?: string }).ticketId ?? reportId;
+  const ticketId = reportId; // a new report's ticket takes its id; a deduped one joins another ticket
   opened.add(ticketId);
   return { reportId, ticketId, statusToken };
 }
@@ -344,8 +347,10 @@ describe.skipIf(!live)('live system', () => {
   }, 60_000);
 
   it('SEC-03 blur gate: an unreadable photo stops at blur (coordinator, no image shown); a good one is blurred and the raw copy deleted', async () => {
-    const bad = await reportWith(new TextEncoder().encode('not really a jpeg, just text'), { lat: RANCHI.lat + 0.02, lng: RANCHI.lng });
+    const bad = await reportWith(new TextEncoder().encode('not really a jpeg, just text'), freshSpot());
     const c = await token(coord);
+    const own = async (id: string) => expect((await http('GET', `/coordinator/tickets/${id}`, { auth: c })).status, 'report was deduped into another ticket').toBe(200);
+    await own(bad.ticketId);
     const v = await until('blur failure', async () => {
       const x = (await http('GET', `/coordinator/tickets/${bad.ticketId}`, { auth: c })).body as unknown as { status?: string; escalationReason?: string; blurredImageUrl?: string | null };
       return x.status === 'escalated' ? x : undefined;
@@ -353,7 +358,8 @@ describe.skipIf(!live)('live system', () => {
     expect(v).toMatchObject({ escalationReason: 'BLUR_FAILED', blurredImageUrl: null });
     expect(JSON.stringify(v)).not.toMatch(/rawImageKey|raw\//);
 
-    const good = await reportWith(JPEG, { lat: RANCHI.lat - 0.02, lng: RANCHI.lng });
+    const good = await reportWith(JPEG, freshSpot());
+    await own(good.ticketId);
     const g = await until('blurred copy', async () => {
       const x = (await http('GET', `/coordinator/tickets/${good.ticketId}`, { auth: c })).body as unknown as { blurredImageUrl?: string };
       return x.blurredImageUrl ? x : undefined;
@@ -375,14 +381,15 @@ describe.skipIf(!live)('live system', () => {
   }, 120_000);
 
   it('SEC-05 status gate: pending volunteers and donors get nothing; approval opens access and revoking closes it again', async () => {
+    const own = await report(freshSpot()); // its own ticket: does not depend on ST-04
     const pending = await makeUser('volunteer');
     let t = await token(pending);
     expect((await http('POST', '/volunteer/register', { auth: t, body: {} })).status).toBeLessThan(300);
     expect((await http('GET', `/volunteer/tickets?near=${NEAR}`, { auth: t })).status).toBe(403);
-    const one = await http('GET', `/volunteer/tickets/${r.ticketId}`, { auth: t });
+    const one = await http('GET', `/volunteer/tickets/${own.ticketId}`, { auth: t });
     expect(one).toMatchObject({ status: 403, body: { error: 'NOT_APPROVED' } });
     expect(JSON.stringify(one.body)).not.toMatch(/lat|lng/);
-    expect((await http('POST', `/volunteer/tickets/${r.ticketId}/accept`, { auth: t, body: {} })).status).toBe(403);
+    expect((await http('POST', `/volunteer/tickets/${own.ticketId}/accept`, { auth: t, body: {} })).status).toBe(403);
 
     const c = await token(coord);
     expect((await http('POST', `/coordinator/volunteers/${subs.get(pending)}/approve`, { auth: c, body: {} })).status).toBe(200);

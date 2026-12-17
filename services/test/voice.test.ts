@@ -19,3 +19,16 @@ describe('voice note listing rules', () => {
     if (r.ok) expect(heardText(r.value, 'Ratu Road kitchen')).toBe('We heard: 40 packed meals, pickup "Ratu Road kitchen". Wrong? Send a new voice note.');
   });
 });
+
+describe('Transcribe adapter', () => {
+  it('returns no transcript, instead of throwing, when Transcribe is refused (org SCP)', async () => {
+    const { TranscribeTranscriber } = await import('../src/adapters/aws/whatsapp.js');
+    const { MemoryImageStore } = await import('../src/adapters/memory/local.js');
+    const denied = Object.assign(new Error('explicit deny in a service control policy'), { name: 'AccessDeniedException' });
+    const client = { send: async () => Promise.reject(denied) } as unknown as ConstructorParameters<typeof TranscribeTranscriber>[4];
+    const t = new TranscribeTranscriber('fake-bucket', new MemoryImageStore(), 'arn:aws:kms:fake', 1_000, client);
+    await expect(t.transcribe('voice/x.ogg', 'wa-fake')).resolves.toBeUndefined();
+    const other = { send: async () => Promise.reject(Object.assign(new Error('x'), { name: 'ThrottlingException' })) } as unknown as typeof client;
+    await expect(new TranscribeTranscriber('fake-bucket', new MemoryImageStore(), 'arn:aws:kms:fake', 1_000, other).transcribe('voice/x.ogg', 'wa-fake')).rejects.toThrow('x');
+  });
+});

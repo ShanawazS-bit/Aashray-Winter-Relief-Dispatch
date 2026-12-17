@@ -45,7 +45,7 @@ claude.md says: one loop only (report, triage, dedupe, match, dispatch, verify),
 | Voice notes for donors (Tier 3) | Team | 97 (1%) |
 | **Core loop and infrastructure** | Spec | **6811 (86%)** |
 
-About 14% of the code, and 8 of 20 commits, went to work outside the one loop. All of it was asked for, and none of it bypasses the loop: WhatsApp and food runs feed the same `submitReport` and the same Step Functions workflow, so they inherit blur, dedupe, Cedar matching, the night rule and verified close. The cost was test time: 2 of the 5 defects found live (D2, D5) were in the WhatsApp path.
+About 14% of the code, and 8 of 20 commits, went to work outside the one loop. All of it was asked for, and none of it bypasses the loop: WhatsApp reports go through the same `submitReport` (so they get dedupe), and food listings create their own food run with `createFoodRun` (never deduped). Both run in the same Step Functions workflow, so they inherit blur, Cedar matching, the night rule and verified close. The cost was test time: 2 of the 5 defects found live (D2, D5) were in the WhatsApp path.
 
 ## Security tests (2026-12-17, after the D5 deploy)
 

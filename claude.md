@@ -48,7 +48,7 @@ Dispatch rules (IMPORTANT, enforce server-side, cover each with a test)
 * Night (10 PM to 6 AM IST): no solo dispatch. A run needs two accepted volunteers or a verified NGO partner vehicle. This includes runs that would end after 10 PM.
 * Volunteers need coordinator approval before they see any ticket.
 * A shelter transfer closes only with the volunteer's photo AND the caretaker confirming a 4-digit OTP or QR code. Codes are server-generated, single-use, expiring, stored hashed, with limited attempts.
-* Food listings declare packed or bulk_vessels (no cooked time or temperature, decided 2026-12-17: the volunteer judges the food at pickup). Ready food not picked up within the pickup window (placeholder 3 h) is not dispatched. No dispatch without a photo of the packed trays.
+* Food listings declare packed or bulk_vessels (no cooked time or temperature, decided 2026-12-17: the volunteer judges the food at pickup). Ready food not matched to a volunteer within the pickup window (placeholder 3 h) is not dispatched; the cutoff is checked at the food check and at matching, not at actual pickup. No dispatch without a photo of the packed trays.
 * A booking ("ready at", 15 min to 24 h ahead) dispatches nothing until the donor marks it ready with the tray photo; the window starts then. Unmarked bookings close by timer (BOOKING_EXPIRED) and their photo is deleted.
 * Unclaimed reports lose one confidence level at 15 minutes and go stale at 30 unless confirmed. Stale tickets are not dispatched. A confirmation resets the clock.
 * Supply holds expire and release if the team drops out.

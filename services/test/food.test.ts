@@ -6,6 +6,8 @@ import type { Principal } from '../src/core/auth.js';
 import { route } from '../src/core/router.js';
 import { canCarry, mealPointId, PICKUP_WINDOW_MS, validateListing } from '../src/lib/food.js';
 import { isEligible, rankSupply, type SupplyItem } from '../src/lib/match.js';
+import { geohash } from '../src/lib/geo.js';
+import { onTimer } from '../src/core/dispatch.js';
 
 const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
 const KAROL_BAGH = { lat: 23.3821, lng: 85.2915 };
@@ -112,7 +114,7 @@ describe('donor role', () => {
     const mine = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ listingId, packaging: 'BULK_VESSELS', portions: 30, state: 'Received' });
-    expect(Object.keys(mine[0]!).sort()).toEqual(['booked', 'createdAt', 'deliveredAt', 'listingId', 'message', 'packaging', 'portions', 'readyAt', 'state']);
+    expect(Object.keys(mine[0]!).sort()).toEqual(['booked', 'createdAt', 'deliveredAt', 'listingId', 'message', 'packaging', 'portions', 'readyAt', 'retryReady', 'state']);
     expect(mine[0]!.deliveredAt).toBeNull();
     d.repo.volunteers.set('donor-fake-2', { volunteerId: 'donor-fake-2', displayName: '[FAKE] Other caterer', approved: true, verified: false, kind: 'donor' });
     expect((await call('GET', '/donor/listings', {}, { userId: 'donor-fake-2', groups: ['donor'] })).body).toEqual([]);
@@ -261,9 +263,47 @@ describe('ready later (booking)', () => {
     await d.images.put(`raw/${listingId}.jpg`, JPEG, 'image/jpeg');
     clock.advance(1 * 3600_000 + PICKUP_WINDOW_MS);
     await d.timers.runDue(clock.now());
-    expect(await d.repo.getTicket(listingId)).toMatchObject({ status: 'closed_by_coordinator', closeReason: 'BOOKING_EXPIRED' });
+    const t = (await d.repo.getTicket(listingId))!;
+    expect(t).toMatchObject({ status: 'closed_by_coordinator', closeReason: 'BOOKING_EXPIRED' });
     expect(await d.images.exists(`raw/${listingId}.jpg`)).toBe(false);
+    // Only the ~1.2 km cell is kept, not the caterer's exact spot.
+    expect([t.lat, t.lng]).not.toEqual([KAROL_BAGH.lat, KAROL_BAGH.lng]);
+    expect(t.geohash6).toBe(geohash(KAROL_BAGH.lat, KAROL_BAGH.lng, 6));
+    expect(geohash(t.lat, t.lng, 6)).toBe(t.geohash6);
+    expect(t.geohash7).toBe(geohash(t.lat, t.lng, 7));
     expect((await call('POST', `/donor/listings/${listingId}/ready`, {}, DONOR)).body).toEqual({ error: 'NOT_BOOKED' });
+  });
+
+  it('no booking without its expiry timer, and a replay re-arms it', async () => {
+    const set = d.timers.set.bind(d.timers);
+    d.timers.set = async () => Promise.reject(new Error('scheduler down'));
+    const listingId = randomUUID();
+    const body = { listingId, ...listingBody({ readyAt: clock.now() + 3600_000 }) };
+    await expect(call('POST', '/donor/listings', body, DONOR)).rejects.toThrow('scheduler down');
+    expect(await d.repo.getTicket(listingId)).toBeUndefined(); // nothing was booked
+    d.timers.set = set;
+    expect((await call('POST', '/donor/listings', body, DONOR)).status).toBe(200);
+    d.timers.pending.clear(); // the timer was lost after the booking was written
+    expect((await call('POST', '/donor/listings', body, DONOR)).status).toBe(200);
+    expect(d.timers.pending.has(`book-${listingId}`)).toBe(true);
+    // A timer whose booking was never written does nothing.
+    await expect(onTimer(d, { kind: 'booking_expiry', ticketId: randomUUID() })).resolves.toBeUndefined();
+  });
+
+  it('a Food ready that moved the booking but failed to start the run can be sent again', async () => {
+    const { listingId } = await book(1);
+    await d.images.put(`raw/${listingId}.jpg`, JPEG, 'image/jpeg');
+    const start = d.workflow.start.bind(d.workflow);
+    d.workflow.start = async () => Promise.reject(new Error('Step Functions down'));
+    await expect(call('POST', `/donor/listings/${listingId}/ready`, {}, DONOR)).rejects.toThrow('Step Functions down');
+    d.workflow.start = start;
+    const mine = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
+    expect(mine.find((l) => l.listingId === listingId)).toMatchObject({ booked: false, retryReady: true });
+    expect((await call('POST', `/donor/listings/${listingId}/ready`, {}, DONOR)).status).toBe(200);
+    await d.workflow.lastRun;
+    expect((await d.repo.getTicket(listingId))!.status).toBe('matching');
+    const after = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
+    expect(after.find((l) => l.listingId === listingId)).toMatchObject({ retryReady: false });
   });
 
   it('only the donor who booked can mark it ready', async () => {

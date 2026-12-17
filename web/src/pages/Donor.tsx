@@ -13,6 +13,7 @@ interface Listing {
   state: string;
   readyAt: number | null;
   booked: boolean;
+  retryReady: boolean;
   deliveredAt: number | null;
   message: string;
 }
@@ -78,6 +79,7 @@ export default function Donor() {
                 <strong>{l.portions} {l.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels' : 'packed meals'}</strong> · {l.state}
                 <p className="hint">{new Date(l.createdAt).toLocaleTimeString()} · {l.message}</p>
                 {l.booked && l.readyAt && <ReadyButton listingId={l.listingId} readyAt={l.readyAt} onDone={listings.refresh} />}
+                {l.retryReady && <RetryReady listingId={l.listingId} onDone={listings.refresh} />}
                 {l.deliveredAt && <p className="ok">✓ Delivered {new Date(l.deliveredAt).toLocaleTimeString()} · confirmed by the meal point's code</p>}
               </li>
             ))}
@@ -94,6 +96,30 @@ const localInput = (minutes: number) => new Date(Date.now() + minutes * 60_000 -
 async function uploadTrayPhoto(listingId: string, photo: File) {
   const { upload } = await api<{ upload: { url: string; fields: Record<string, string> } }>('POST', '/donor/listings/upload', { listingId });
   await presignedPost(upload, await prepareImage(photo));
+}
+
+/** A listing that has not started its run yet (normally for seconds): sending again is safe. */
+function RetryReady({ listingId, onDone }: { listingId: string; onDone: () => Promise<unknown> }) {
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function retry() {
+    setBusy(true);
+    setMsg('');
+    try {
+      await api('POST', `/donor/listings/${listingId}/ready`);
+      await onDone();
+    } catch (err) {
+      setMsg(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {msg && <p className="error" role="alert">{msg}</p>}
+      <button type="button" disabled={busy} onClick={retry}>{busy ? 'Sending…' : 'Not moving? Send again'}</button>
+    </>
+  );
 }
 
 /** A booked listing: once the food is packed, the tray photo sends it out. */

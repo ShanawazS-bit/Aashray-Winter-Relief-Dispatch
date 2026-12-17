@@ -20,6 +20,7 @@ import { DynamoRepo, type Tables } from '../../src/adapters/aws/dynamoRepo.js';
 import { makeMemoryDeps, ManualClock, type MemoryDeps } from '../../src/adapters/memory/deps.js';
 import type { Principal } from '../../src/core/auth.js';
 import type { Repo, Ticket } from '../../src/core/ports.js';
+import type { TicketState } from '../../src/lib/states.js';
 import { route } from '../../src/core/router.js';
 import { geohash, ZONE_PRECISION } from '../../src/lib/geo.js';
 import { seedSupplyRows, seedVolunteers } from '../../src/seed.js';
@@ -168,10 +169,12 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     expect(await repo.createFoodRun(booking, ev(booking))).toBe(true);
     const at = ist(15);
     const ready = { ticketId: booking.ticketId, from: ['booked' as const], expectedVersion: 0, to: 'received' as const, event: { actorRole: 'donor' as const, actorPseudoId: 'p', reasonCode: 'FOOD_READY' }, nowMs: at };
-    const expire = { ticketId: booking.ticketId, from: ['booked' as const], to: 'closed_by_coordinator' as const, set: { closeReason: 'BOOKING_EXPIRED' }, event: { actorRole: 'system' as const, actorPseudoId: 'system', reasonCode: 'BOOKING_EXPIRED' }, nowMs: at };
+    const expire = { ticketId: booking.ticketId, from: ['booked' as const], to: 'closed_by_coordinator' as const, set: { closeReason: 'BOOKING_EXPIRED', lat: 23.38, lng: 85.29, geohash7: 'tun2x0e' }, event: { actorRole: 'system' as const, actorPseudoId: 'system', reasonCode: 'BOOKING_EXPIRED' }, nowMs: at };
     const won = await Promise.all([repo.transition(ready), repo.transition(expire)]);
     expect(won.filter(Boolean)).toHaveLength(1);
-    expect(['received', 'closed_by_coordinator']).toContain((await repo.getTicket(booking.ticketId))!.status);
+    const after = (await repo.getTicket(booking.ticketId))!;
+    expect(['received', 'closed_by_coordinator']).toContain(after.status);
+    if (after.status === 'closed_by_coordinator') expect(after).toMatchObject({ lat: 23.38, lng: 85.29, geohash7: 'tun2x0e' }); // expiry keeps only the coarse spot
   });
 
   it('buddy pairing is one transaction, single use, and invites stay out of the volunteer list', async () => {
@@ -260,6 +263,31 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     await repo.createTicketWithLocks(u, [], 0, ev(u));
     expect(await repo.transition({ ...args, ticketId: u.ticketId })).toBeUndefined();
     expect((await repo.getTicket(u.ticketId))!.status).toBe('matching');
+  });
+
+  it('releases volunteers in the same commit as the ticket change, and never clears another ticket\'s claim', async () => {
+    const t = ticket({ status: 'matching' });
+    const u = ticket({ status: 'matching' });
+    for (const x of [t, u]) await repo.createTicketWithLocks(x, [], 0, ev(x));
+    await repo.registerVolunteer({ volunteerId: 'rel-a', displayName: '[FAKE] A', approved: true, verified: false, kind: 'volunteer' });
+    await repo.registerVolunteer({ volunteerId: 'rel-b', displayName: '[FAKE] B', approved: true, verified: false, kind: 'volunteer' });
+    const go = (id: string, from: TicketState, to: TicketState, more: Record<string, unknown>) =>
+      repo.transition({ ticketId: id, from: [from], to, event: { actorRole: 'system', actorPseudoId: 'system', reasonCode: to }, nowMs: ist(14), ...more });
+    expect(await go(t.ticketId, 'matching', 'assigned', { claimVolunteers: ['rel-a'] })).toBeDefined();
+    expect(await go(u.ticketId, 'matching', 'assigned', { claimVolunteers: ['rel-b'] })).toBeDefined();
+
+    // A ticket change that fails releases nobody.
+    expect(await go(t.ticketId, 'matching', 'closed_by_coordinator', { releaseVolunteers: ['rel-a'] })).toBeUndefined();
+    expect((await repo.getVolunteer('rel-a'))!.activeTicketId).toBe(t.ticketId);
+
+    // Close t, naming both: only t's holder is freed; rel-b keeps u (ownership).
+    expect(await go(t.ticketId, 'assigned', 'closed_by_coordinator', { releaseVolunteers: ['rel-a', 'rel-b', 'rel-missing'] })).toBeDefined();
+    expect((await repo.getVolunteer('rel-a'))!.activeTicketId).toBeUndefined();
+    expect((await repo.getVolunteer('rel-b'))!.activeTicketId).toBe(u.ticketId);
+    // rel-a is free for a new run at once.
+    const w = ticket({ status: 'matching' });
+    await repo.createTicketWithLocks(w, [], 0, ev(w));
+    expect(await go(w.ticketId, 'matching', 'assigned', { claimVolunteers: ['rel-a'] })).toBeDefined();
   });
 
   it('the sparse open-tickets index: geo queries find open tickets, and a closed ticket drops out', async () => {

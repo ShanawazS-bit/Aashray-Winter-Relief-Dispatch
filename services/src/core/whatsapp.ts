@@ -131,7 +131,8 @@ async function readVoice(deps: Deps, s: ChatSession, m: { id: string; mediaId: s
     await deps.images.delete(key); // the recording is not needed once transcribed
   }
   const text = transcript === undefined ? '' : transcriptText(transcript);
-  if (!text) return void replies.push(transcript === undefined ? TEXT.voiceFailed : TEXT.voiceUnclear);
+  if (transcript === undefined) return void replies.push(deps.config.webUrl ? `${TEXT.voiceFailed}\n${TEXT.listOnWeb(deps.config.webUrl)}` : TEXT.voiceFailed);
+  if (!text) return void replies.push(TEXT.voiceUnclear);
   const pickups = await savedPickups(deps, s.donorId!);
   const res = validateVoiceExtraction(await deps.listingModel.extract(text, pickups.map((p) => p.name)), pickups.length);
   if (!res.ok) return void replies.push(TEXT.voiceUnclear);

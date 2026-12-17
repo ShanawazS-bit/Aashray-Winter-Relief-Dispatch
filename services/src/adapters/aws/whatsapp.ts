@@ -73,6 +73,11 @@ export class TranscribeTranscriber implements Transcriber {
         }),
       );
     } catch (e) {
+      // Refused (an org SCP blocks Transcribe in this account): reply now instead of failing and retrying.
+      if ((e as { name?: string }).name === 'AccessDeniedException') {
+        log.warn('transcription not allowed', { jobName });
+        return undefined;
+      }
       if (!(e instanceof ConflictException)) throw e; // a retried message: the job already exists
     }
     try {

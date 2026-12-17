@@ -55,7 +55,12 @@ export class CloudApiMessenger implements Messenger {
       ...init,
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', ...(init.headers ?? {}) },
     });
-    if (!r.ok) throw new Error(`Graph API ${r.status}`); // never log the body: it can echo the recipient
+    if (!r.ok) {
+      // Only Meta's numeric code, subcode and type: the message text can echo the recipient.
+      const e = ((await r.json().catch(() => ({}))) as { error?: { code?: unknown; error_subcode?: unknown; type?: unknown } }).error ?? {};
+      const safe = [e.code, e.error_subcode, e.type].map((v) => (typeof v === 'number' || (typeof v === 'string' && /^\w{1,40}$/.test(v)) ? v : '-'));
+      throw new Error(`Graph API ${r.status} code=${safe[0]} subcode=${safe[1]} type=${safe[2]}`);
+    }
     return r;
   }
 

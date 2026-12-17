@@ -333,6 +333,20 @@ export class DynamoRepo implements Repo {
       cond += ' AND version = :ver';
       u.values[':ver'] = a.expectedVersion;
     }
+    // Release in the same commit, so a failure can never leave a volunteer holding a finished ticket.
+    // A transaction has no conditional no-op, so read first (strongly consistent) and release only those
+    // still holding this ticket; the condition stays, and a holder cannot claim another ticket meanwhile.
+    const claims = new Set(a.claimVolunteers ?? []);
+    const holders = (
+      await Promise.all(
+        [...new Set(a.releaseVolunteers ?? [])]
+          .filter((v) => !claims.has(v))
+          .map(async (v) => {
+            const r = await this.doc.send(new GetCommand({ TableName: this.t.volunteers, Key: { volunteerId: v }, ConsistentRead: true, ProjectionExpression: 'activeTicketId' }));
+            return r.Item?.activeTicketId === a.ticketId ? v : undefined;
+          }),
+      )
+    ).filter((v): v is string => v !== undefined);
     const items: TxItem[] = [
       {
         Update: {
@@ -356,6 +370,17 @@ export class DynamoRepo implements Repo {
           },
         }),
       ),
+      ...holders.map(
+        (v): TxItem => ({
+          Update: {
+            TableName: this.t.volunteers,
+            Key: { volunteerId: v },
+            UpdateExpression: 'REMOVE activeTicketId',
+            ConditionExpression: 'activeTicketId = :t', // ownership: never clear another ticket's claim
+            ExpressionAttributeValues: { ':t': a.ticketId },
+          },
+        }),
+      ),
       this.eventPut({ ...a.event, ticketId: a.ticketId, fromState, toState: a.to, timestamp: a.nowMs }, baseVersion + 1),
     ];
     try {
@@ -364,24 +389,6 @@ export class DynamoRepo implements Repo {
       if (isCondFail(e)) return undefined;
       throw e;
     }
-    // Releases are conditional no-ops if the volunteer has already moved on, so they run after the commit.
-    await Promise.all(
-      (a.releaseVolunteers ?? []).map((v) =>
-        this.doc
-          .send(
-            new UpdateCommand({
-              TableName: this.t.volunteers,
-              Key: { volunteerId: v },
-              UpdateExpression: 'REMOVE activeTicketId',
-              ConditionExpression: 'activeTicketId = :t',
-              ExpressionAttributeValues: { ':t': a.ticketId },
-            }),
-          )
-          .catch((e) => {
-            if (!isCondFail(e)) throw e;
-          }),
-      ),
-    );
     return this.getTicket(a.ticketId);
   }
 
