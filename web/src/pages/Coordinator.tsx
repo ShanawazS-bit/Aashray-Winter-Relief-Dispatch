@@ -805,7 +805,7 @@ function CoordinatorVolunteersList({
       await approveCoordinatorVolunteer(v.volunteerId, {
         approved: patch.approved ?? v.approved,
         verified: patch.verified ?? v.verified,
-        kind: (patch.kind ?? v.kind) === 'partner_vehicle' ? 'partner_vehicle' : 'volunteer',
+        kind: (patch.kind ?? v.kind) === 'partner_vehicle' ? 'partner_vehicle' : 'volunteer', // the server keeps a donor a donor
         vehicleType: patch.vehicleType ?? v.vehicleType ?? 'NONE',
       });
       await onRefresh();
@@ -821,9 +821,22 @@ function CoordinatorVolunteersList({
   if (!data) return <BrutalSkeleton height={120} />;
   if (data.length === 0) return <p className="nb-muted" style={{ margin: 0 }}>No registered volunteers yet.</p>;
 
+  // Waiting for approval first: a new donor or volunteer sees nothing until a coordinator approves them.
+  const pending = data.filter((v) => !v.approved);
+  const ordered = [...pending, ...data.filter((v) => v.approved)];
+  const donorsWaiting = pending.filter((v) => v.kind === 'donor').length;
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {data.map((v) => {
+      {pending.length > 0 ? (
+        <div role="status" className="nb-pill nb-pill--sand" style={{ alignSelf: 'flex-start', fontWeight: 800 }}>
+          Waiting for approval: {donorsWaiting} {donorsWaiting === 1 ? 'food donor' : 'food donors'}, {pending.length - donorsWaiting}{' '}
+          {pending.length - donorsWaiting === 1 ? 'volunteer' : 'volunteers'}
+        </div>
+      ) : (
+        <p className="nb-muted" style={{ margin: 0, fontSize: 12.5 }}>No one is waiting for approval.</p>
+      )}
+      {ordered.map((v) => {
         const statusLabel = v.activeTicketId ? 'Busy' : v.approved ? 'Available' : 'Pending';
         const statusCls = v.activeTicketId ? 'nb-pill--terracotta' : v.approved ? 'nb-pill--emerald' : 'nb-pill--sand';
 

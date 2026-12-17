@@ -229,6 +229,14 @@ describe.skipIf(!live)('live system', () => {
     } else expect(a1.body).toMatchObject({ status: 'assigned' });
     expect(await r.status()).toMatchObject({ state: 'Assigned' });
 
+    // On the way: the team's position reaches coordinators only.
+    const tv = await token(vol1);
+    expect((await http('POST', `/volunteer/tickets/${r.ticketId}/progress`, { auth: tv, body: { to: 'en_route' } })).status).toBe(200);
+    expect((await http('POST', `/volunteer/tickets/${r.ticketId}/position`, { auth: tv, body: { lat: RANCHI.lat + 0.002, lng: RANCHI.lng } })).body).toEqual({ saved: true });
+    const seen = (await http('GET', `/coordinator/tickets/${r.ticketId}`, { auth: await token(coord) })).body as unknown as { teamPosition?: { by: string } };
+    expect(seen.teamPosition?.by, JSON.stringify(seen.teamPosition)).toBe(subs.get(vol1));
+    expect(JSON.stringify(await r.status())).not.toContain('teamPosition');
+
     const detail = (await http('GET', `/coordinator/tickets/${r.ticketId}`, { auth: await token(coord) })).body as unknown as { supplyHold?: { itemId: string } };
     expect(detail.supplyHold?.itemId, JSON.stringify(detail)).toBeTruthy();
     const care = await makeUser('caretaker', { 'custom:shelterId': detail.supplyHold!.itemId });
@@ -247,6 +255,8 @@ describe.skipIf(!live)('live system', () => {
     expect(closed.body).toMatchObject({ status: 'helped' });
     expect(await r.status()).toMatchObject({ state: 'Resolved' });
     expect(Object.keys(await r.status()).sort()).toEqual(['emergencyNumber', 'message', 'state']);
+    const after = (await http('GET', `/coordinator/tickets/${r.ticketId}`, { auth: await token(coord) })).body as unknown as Record<string, unknown>;
+    expect(after.teamPosition).toBeUndefined(); // scrubbed at close
   }, 300_000);
 
   it('ST-06 GET never changes state; the map needs a viewport and leaks no secrets', async () => {
@@ -411,6 +421,20 @@ describe.skipIf(!live)('live system', () => {
     expect((await http('GET', '/donor/listings', { auth: d })).status).toBe(403);
     // A donor account is never a volunteer, whatever it calls.
     expect((await http('GET', `/volunteer/tickets?near=${NEAR}`, { auth: d })).status).toBe(403);
+  }, 180_000);
+
+  it('AT-24 a reporter cancels their own report before any volunteer accepts; the hold is released', async () => {
+    const c = await report({ lat: RANCHI.lat + 0.05, lng: RANCHI.lng + 0.05 });
+    const ct = await token(coord);
+    await until('workflow past received', async () => {
+      const s = ((await http('GET', `/coordinator/tickets/${c.ticketId}`, { auth: ct })).body as unknown as { status: string }).status;
+      return s && s !== 'received' ? s : undefined;
+    });
+    const res = await http('POST', `/reports/${c.reportId}/cancel`, { headers: { 'x-status-token': c.statusToken } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ state: 'Resolved' });
+    expect((await http('GET', `/coordinator/tickets/${c.ticketId}`, { auth: ct })).body).toMatchObject({ status: 'closed_by_coordinator', closeReason: 'REPORTER_CANCELLED' });
+    expect((await http('POST', `/reports/${c.reportId}/cancel`, { headers: { 'x-status-token': 'x'.repeat(43) } })).status).toBe(404);
   }, 180_000);
 
   it('AT-23 booking ahead: nothing is dispatched until Food ready with the tray photo; then the run starts', async () => {
