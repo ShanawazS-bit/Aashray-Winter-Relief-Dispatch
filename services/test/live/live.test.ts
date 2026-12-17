@@ -268,6 +268,21 @@ describe.skipIf(!live)('live system', () => {
     expect(JSON.stringify(st)).not.toMatch(/declin/i); // no outcome detail for reporters
   }, 180_000);
 
+  it('AT-10 Jharkhand: a Jamshedpur report is matched to [FAKE] Jamshedpur supply', async () => {
+    const x = await report({ lat: 22.80 + Math.random() * 0.005, lng: 86.20 + Math.random() * 0.005 });
+    const c = await token(coord);
+    const first = await until('ticket processed', async () => {
+      const t = (await http('GET', `/coordinator/tickets/${x.ticketId}`, { auth: c })).body as unknown as { status?: string };
+      return t.status && t.status !== 'received' ? t : undefined;
+    });
+    if (first.status === 'escalated') expect((await http('POST', `/coordinator/tickets/${x.ticketId}/requeue`, { auth: c, body: { headcount: 1, urgency: 2 } })).status).toBe(200);
+    const held = await until('supply hold', async () => {
+      const t = (await http('GET', `/coordinator/tickets/${x.ticketId}`, { auth: c })).body as unknown as { supplyHold?: { itemId: string }; status: string };
+      return t.supplyHold ? t : undefined;
+    });
+    expect(held.supplyHold!.itemId).toMatch(/-jsr$/);
+  }, 180_000);
+
   it('ST-07 bad input is refused at the edge', async () => {
     const bad = await fetch(`${API}/reports`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' });
     expect(bad.status).toBe(400);
