@@ -81,6 +81,8 @@ Gotchas
 * Nova and other services may differ by region. Keep region and model ID in config.
 * Cedar: compute time values (such as hoursSinceConfirmed) in code and pass them as context.
 * API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.
+* A Lambda that calls a shared use case (rankForTicket, holds, timers) needs that use case's IAM and env too. In-memory tests never catch it: pin each grant in infra/test/stack.test.ts.
+* Night runs show only to verified volunteers; a live test that dispatches at night must verify its volunteers.
 * Vitest pulls its own Vite version: keep web/vite.config.ts out of web's tsc include.
 * Events sort key is the ticket version (vNNNNNNNNNN), not the timestamp: same-millisecond changes listed out of order. The in-memory repo hides this, so test against DynamoDB Local.
 * Filter a queue (P0, a shelter) in the query, before any cap. Filtering a capped list let newer P2 tickets hide a P0.

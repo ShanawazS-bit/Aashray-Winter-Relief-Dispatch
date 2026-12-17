@@ -284,12 +284,17 @@ export class DispatchStack extends Stack {
       });
     }
 
-    const matchFn = fn('MatchStep', 'steps.ts', 'match', { environment: { POLICY_STORE_ID: policyStore.attrPolicyStoreId } });
-    // BatchIsAuthorized has no IAM action of its own: it is authorized as IsAuthorized.
-    matchFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['verifiedpermissions:IsAuthorized'], resources: [policyStore.attrArn] }));
-    matchFn.addToRolePolicy(
-      new iam.PolicyStatement({ actions: ['geo-routes:CalculateRouteMatrix'], resources: [`arn:aws:geo-routes:${this.region}::provider/default`] }),
-    );
+    const matchFn = fn('MatchStep', 'steps.ts', 'match');
+    /** Ranking supply (core/rank.ts): Cedar decides, Amazon Location orders. Match, and food bookings that hold ahead. */
+    const canRank = (f: NodejsFunction) => {
+      f.addEnvironment('POLICY_STORE_ID', policyStore.attrPolicyStoreId);
+      // BatchIsAuthorized has no IAM action of its own: it is authorized as IsAuthorized.
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['verifiedpermissions:IsAuthorized'], resources: [policyStore.attrArn] }));
+      f.addToRolePolicy(
+        new iam.PolicyStatement({ actions: ['geo-routes:CalculateRouteMatrix'], resources: [`arn:aws:geo-routes:${this.region}::provider/default`] }),
+      );
+    };
+    canRank(matchFn);
     const awaitFn = fn('AwaitAcceptStep', 'steps.ts', 'awaitAccept');
     const escalateFn = fn('EscalateStep', 'steps.ts', 'escalate');
 
@@ -326,6 +331,8 @@ export class DispatchStack extends Stack {
     for (const f of [volunteerFn, caretakerFn, coordinatorFn, donorFn]) pepper.grantRead(f);
     // Donors: create their food runs, read their own listings (byDonor), register themselves.
     tickets.grantReadWriteData(donorFn);
+    supply.grantReadWriteData(donorFn); // a booking holds meal point space; Food ready and expiry release it
+    canRank(donorFn);
     events.grantWriteData(donorFn);
     volunteers.grantReadWriteData(donorFn);
 
@@ -495,6 +502,8 @@ export class DispatchStack extends Stack {
       tickets.grantReadWriteData(whatsappFn); // reports, food runs, chat sessions (CHAT#)
       events.grantWriteData(whatsappFn);
       volunteers.grantReadData(whatsappFn); // byPhone lookup and approval check only
+      supply.grantReadWriteData(whatsappFn); // a voice booking holds meal point space; the tray photo releases it
+      canRank(whatsappFn);
       pepper.grantRead(whatsappFn);
       machine.grantStartExecution(whatsappFn);
       p0.grantPublish(whatsappFn);
@@ -552,7 +561,7 @@ export class DispatchStack extends Stack {
     });
     schedulerRole.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [timerFnArn] }));
     // Only these functions set or clear timers. The timer Lambda itself never does.
-    for (const f of [awaitFn, volunteerFn, donorFn]) { // donor: a food booking's expiry timer
+    for (const f of [awaitFn, volunteerFn, donorFn, ...(whatsappFn ? [whatsappFn] : [])]) { // donor, WhatsApp: a food booking's expiry timer
       f.addEnvironment('TIMER_GROUP', timerGroup.scheduleGroupName);
       f.addEnvironment('TIMER_TARGET_ARN', timerFnArn);
       f.addEnvironment('TIMER_ROLE_ARN', schedulerRole.roleArn);

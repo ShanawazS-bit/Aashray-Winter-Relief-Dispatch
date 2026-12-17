@@ -209,6 +209,11 @@ describe.skipIf(!live)('live system', () => {
       const rq = await http('POST', `/coordinator/tickets/${r.ticketId}/requeue`, { auth: c, body: { headcount: 1, urgency: 2 } });
       expect(rq.status, JSON.stringify(rq.body)).toBe(200);
     }
+    // Night runs (10 PM-6 AM IST) show only to verified volunteers: verify both, as a coordinator does for night duty.
+    for (const u of [vol1, vol2]) {
+      const ap = await http('POST', `/coordinator/volunteers/${subs.get(u)}/approve`, { auth: c, body: { verified: true } });
+      expect(ap.status, JSON.stringify(ap.body)).toBe(200);
+    }
     const t1 = await token(vol1);
     await until('ticket in volunteer inbox', async () => {
       const inbox = (await http('GET', `/volunteer/tickets?near=${NEAR}`, { auth: t1 })).body as unknown as { ticketId: string }[];

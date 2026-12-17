@@ -64,19 +64,34 @@ describe('infrastructure rules', () => {
     });
   });
 
-  it('WhatsApp: own encrypted topic, its own role, never reads raw photos or supply', () => {
+  it('WhatsApp: own encrypted topic, its own role, never reads raw photos', () => {
     t.hasResourceProperties('AWS::SNS::Topic', { DisplayName: 'WRD inbound WhatsApp', KmsMasterKeyId: Match.anyValue() });
     t.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'lambda' });
     t.hasResourceProperties('AWS::DynamoDB::Table', { GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'byPhone' })]) });
     const wa = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('WhatsApp'))![1]);
     expect(wa).toContain('social-messaging:SendWhatsAppMessage');
-    expect(wa).not.toMatch(/Supply/);
     expect(wa).not.toContain('transcribe:'); // the org SCP blocks Transcribe; voice goes to Groq
     expect(wa).toMatch(/GroqApiKeySecret/); // reads only its own Groq key secret
     const others = Object.entries(t.findResources('AWS::IAM::Policy')).filter(([id]) => !id.startsWith('WhatsApp'));
     expect(others.filter(([, p]) => JSON.stringify(p).includes('GroqApiKeySecret'))).toEqual([]);
     for (const prefix of ['voice/', 'transcripts/']) {
       t.hasResourceProperties('AWS::S3::Bucket', { LifecycleConfiguration: { Rules: Match.arrayWith([Match.objectLike({ Prefix: prefix, ExpirationInDays: 1 })]) } });
+    }
+  });
+
+  it('everything that books food can rank, hold and time it (found live: AccessDenied on Food ready)', () => {
+    const policies = Object.entries(t.findResources('AWS::IAM::Policy'));
+    for (const name of ['DonorApi', 'WhatsApp', 'MatchStep']) {
+      const doc = JSON.stringify(policies.find(([id]) => id.startsWith(`${name}ServiceRoleDefaultPolicy`))![1]);
+      expect(doc, name).toContain('verifiedpermissions:IsAuthorized');
+      expect(doc, name).toContain('geo-routes:CalculateRouteMatrix');
+      expect(doc, name).toMatch(/SupplyTable|Supply[0-9A-F]{8}/);
+    }
+    for (const name of ['DonorApi', 'WhatsApp']) {
+      const doc = JSON.stringify(policies.find(([id]) => id.startsWith(`${name}ServiceRoleDefaultPolicy`))![1]);
+      expect(doc, name).toContain('scheduler:CreateSchedule');
+      const fn = Object.entries(t.findResources('AWS::Lambda::Function')).find(([id]) => id.startsWith(name) && !id.includes('Webhook'))![1];
+      expect(Object.keys(fn.Properties.Environment.Variables), name).toEqual(expect.arrayContaining(['POLICY_STORE_ID', 'TIMER_GROUP']));
     }
   });
 
@@ -132,22 +147,20 @@ describe('infrastructure rules', () => {
     t.resourceCountIs('AWS::VerifiedPermissions::Policy', 6);
 
     // Donors: their own group, a sparse byDonor index, and a role that can upload a tray photo
-    // but never read any image, and never touch supply.
+    // but never read any image. Supply only through holds (a booking holds meal point space).
     t.hasResourceProperties('AWS::Cognito::UserPoolGroup', { GroupName: 'donor' });
     t.hasResourceProperties('AWS::DynamoDB::Table', { GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'byDonor' })]) });
     const donorPolicy = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('DonorApi'))![1]);
     expect(donorPolicy).toContain('s3:PutObject');
     expect(donorPolicy).not.toContain('s3:GetObject');
-    expect(donorPolicy).not.toMatch(/Supply/);
     expect(policies).toContain('verifiedpermissions:IsAuthorized');
     expect(policies).toContain('geo-routes:CalculateRouteMatrix');
     expect(policies).toContain('::provider/default');
-    // Only the match step may ask Cedar or Amazon Location.
+    // Only the functions that rank supply (match, and food bookings) may ask Cedar or Amazon Location.
     const roleNames = Object.entries(t.findResources('AWS::IAM::Policy'))
       .filter(([, r]) => JSON.stringify(r).includes('verifiedpermissions:IsAuthorized') || JSON.stringify(r).includes('geo-routes:'))
-      .map(([id]) => id);
-    expect(roleNames.length).toBe(1);
-    expect(roleNames[0]).toMatch(/^MatchStep/);
+      .map(([id]) => id.replace(/ServiceRole.*/, ''));
+    expect(roleNames.sort()).toEqual(['DonorApi', 'MatchStep', 'WhatsApp']);
 
     // Timers: a Scheduler group, a role only Scheduler can assume, used only to invoke the timer Lambda.
     t.hasResourceProperties('AWS::Scheduler::ScheduleGroup', { Name: 'wrd-timers' });
@@ -156,7 +169,7 @@ describe('infrastructure rules', () => {
       .filter(([, r]) => JSON.stringify(r).includes('scheduler:CreateSchedule'))
       .map(([id]) => id.replace(/ServiceRole.*$/, ''))
       .sort();
-    expect(timerSetters).toEqual(['AwaitAcceptStep', 'DonorApi', 'VolunteerApi']); // donor: a food booking's expiry timer
+    expect(timerSetters).toEqual(['AwaitAcceptStep', 'DonorApi', 'VolunteerApi', 'WhatsApp']); // donor, WhatsApp: a food booking's expiry timer
 
     // Alerts: two encrypted topics, no SMS, publish only by functions that escalate.
     expect(Object.keys(t.findResources('AWS::SNS::Topic')).filter((k) => /^P[02]Alerts/.test(k))).toHaveLength(2);
