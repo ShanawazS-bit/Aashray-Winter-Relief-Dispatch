@@ -233,6 +233,16 @@ export interface CoordinatorTicketDetail extends CoordinatorTicketView {
   events: TicketEvent[];
 }
 
+/** A stock count as caretakers and coordinators edit it. No location. */
+export interface StockItem {
+  itemId: string;
+  type: SupplyType;
+  name: string;
+  available: number;
+  active?: boolean;
+  lastConfirmed: number;
+}
+
 export interface SupplyItem {
   itemId: string;
   type: SupplyType;
@@ -325,6 +335,8 @@ export interface DonorListingItem {
   readyAt: number | null;
   /** Booked ahead and not yet marked ready. */
   booked: boolean;
+  /** Booked, and meal point space is held for it until its deadline. */
+  mealPointHeld: boolean;
   /** Marked ready but its run has not started (normally for seconds): sending again is safe. */
   retryReady: boolean;
   deliveredAt: number | null;
@@ -423,7 +435,7 @@ export const requestDonorListingUpload = (listingId: string) =>
   api<PresignUploadResponse>('POST', '/donor/listings/upload', { listingId });
 
 export const createDonorListing = (body: CreateDonorListingRequest) =>
-  api<{ listingId: string; readyAt?: number; nightPickup?: boolean }>('POST', '/donor/listings', body);
+  api<{ listingId: string; readyAt?: number; nightPickup?: boolean; mealPointHeld?: boolean }>('POST', '/donor/listings', body);
 
 /** Booked listing: the tray photo is uploaded first, then this sends it out. Safe to repeat. */
 export const markDonorListingReady = (listingId: string) => api<{ listingId: string }>('POST', `/donor/listings/${listingId}/ready`);
@@ -465,6 +477,15 @@ export const listCaretakerIncoming = () => api<CaretakerIncomingItem[]>('GET', '
 
 export const issueCaretakerCode = (ticketId: string) =>
   api<CaretakerCodeResponse>('POST', `/caretaker/tickets/${ticketId}/code`);
+
+export const getCaretakerStock = () => api<StockItem[]>('GET', '/caretaker/stock');
+
+/** Free beds or meal point portions now, and open or closed tonight. Runs already holding stock keep it. */
+export const setCaretakerStock = (itemId: string, available: number, active: boolean) =>
+  api<StockItem>('POST', '/caretaker/stock', { itemId, available, active });
+
+export const setCoordinatorStock = (itemId: string, available: number, active: boolean) =>
+  api<StockItem>('POST', `/coordinator/supply/${encodeURIComponent(itemId)}/stock`, { available, active });
 
 export const listCoordinatorTickets = (bbox: string) =>
   api<CoordinatorTicketView[]>('GET', `/coordinator/tickets?bbox=${encodeURIComponent(bbox)}`);
@@ -526,6 +547,8 @@ export const ERRORS: Record<string, string> = {
   PHONE_ALREADY_SET: 'A different WhatsApp number is already linked. Ask a coordinator to change it.',
   INVALID_READY_AT: 'Pick a ready time between 15 minutes and 24 hours from now.',
   NOT_BOOKED: 'This booking is already closed.',
+  INVALID_STOCK: 'Enter a whole number from 0 to 990.',
+  NOT_YOUR_PLACE: 'You can only update your own shelter or meal point.',
   INVALID_LISTING: 'Please fill in every field.',
   VEHICLE_REQUIRED: 'Bulk vessels need a car or van. A coordinator records your vehicle.',
   NOT_APPROVED: 'A coordinator needs to approve your account before you can see any tickets.',

@@ -24,6 +24,17 @@
         "--strictPort"
       ],
       "port": 4174
+    },
+    {
+      "name": "api",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "run",
+        "dev",
+        "-w",
+        "@wrd/services"
+      ],
+      "port": 8787
     }
   ]
 }

@@ -29,6 +29,9 @@ Accept      starts a 20-minute no-movement timer; going en route deletes it. If 
 
 Volunteer (Cognito, approved)  POST /volunteer/tickets/{id}/accept   -> conditional transition + SendTaskSuccess (exactly once)
 Caretaker (Cognito, shelterId) POST /caretaker/tickets/{id}/code     -> server-generated code, stored hashed, returned once
+Caretaker                      GET|POST /caretaker/stock             -> its own beds and meal point only: free count now (0-990),
+                                                                         open tonight; marks it confirmed. Holds already taken stay.
+Coordinator                    POST /coordinator/supply/{itemId}/stock -> the same for any item (blanket depots).
 Volunteer                      POST /volunteer/tickets/{id}/close    -> needs drop-off photo AND code for a shelter transfer
 Reporter                       GET  /reports/{id}/status             -> Received | Assigned | Resolved, nothing else
 
@@ -38,8 +41,11 @@ Food run (donor, Cognito group "donor", coordinator-approved)
                                  Invalid: 422, never a run. Ready now: the workflow starts.
                                  readyAt (15 min-24 h ahead): status "booked", on the coordinator map,
                                  no workflow; EventBridge Scheduler timer book-<id> at readyAt + window.
-  POST /donor/listings/{id}/ready -> booked -> received (pickup window restarts now), workflow starts.
-  Timer booking_expiry        -> still booked: closed_by_coordinator, BOOKING_EXPIRED, raw photo deleted.
+                                 Space at the best meal point (same ranking as Match) is held until that
+                                 deadline; none free is not an error (Match tries again when ready).
+  POST /donor/listings/{id}/ready -> releases the booking's hold, booked -> received (window restarts now),
+                                 workflow starts; Match takes the best place again.
+  Timer booking_expiry        -> still booked: closed_by_coordinator, BOOKING_EXPIRED, raw photo and hold released.
   Same workflow: Blur (faces only; an empty tray photo is not suspicious) -> food check in code
   (no model) -> Match to a meal point -> waves -> accept -> caretaker code + drop-off photo.
   INDIVIDUAL_PACKS: any volunteer; any meal point with room.
@@ -58,7 +64,9 @@ WhatsApp front door (AWS End User Messaging Social -> SNS, own KMS key -> WhatsA
            Whisper (org SCP blocks Transcribe; one HTTPS call, audio deleted at once) -> Bedrock extracts
            portions, packaging and picks one of the donor's own past pickup points by number ->
            validated in code. Then tray photo, pickup pin if no point matched -> postListing
-           (the same checks as the app). No booking ahead on WhatsApp yet.
+           (the same checks as the app). A voice note may say a later ready time: the model gives
+           only "HH:MM"; code makes it the next such IST time within 15 min-24 h (bad time: unclear).
+           Then no photo is needed; the donor's next photo is the tray photo and marks it ready.
 ```
 
 ## Code layout
@@ -110,7 +118,7 @@ Locks and report records live in Tickets so the stack keeps the four tables `cla
 | Cedar and Location Service | Built (Tier 2). `isEligible()` stays as a cheap prefilter; Cedar has the final say, and a test checks the two agree on 3000 random cases. Values such as `secondsUntilUnsafe` are computed in code and passed as context. If Verified Permissions is unreachable, matching fails closed (escalates). Location ranking falls back to straight-line estimates. | Policies in `services/policies/`. |
 | Buddy teams | A pair forms at shift start with a 6-digit code (hashed, 10 minutes, single use, 5 wrong tries lock). A paired volunteer's accept claims both in one transaction. At night both must be verified, which then meets the two-person rule. | `MAX_BUDDY_JOIN_FAILS` in `core/volunteer.ts`. |
 | P0 / P2 alerts | SNS topics with email subscriptions only (context `alertEmail`), never SMS. The message has the ticket id and a reason code, no location. A failed alert is logged; the escalation stands. The coordinator screen plays a sound for new P0 tickets once sound is switched on. | n/a |
-| Food rescue (Tier 3 in Source-of-Truth.md) | Built at the team's request. A listing starts its own food run; it never decays like a report but stops being dispatchable at ready time + the pickup window (checked at the food check and at matching, not after a volunteer accepts), and is never a dedupe target. No cooked time or temperature (decided 2026-12-17): the volunteer judges the food at pickup. A donor can book ahead (ready at); nothing is dispatched until they mark it ready with the tray photo. Packs go to meal points, not yet to individual people sleeping outside. | `PICKUP_WINDOW_MS` (3 h) in `services/src/lib/food.ts` is a PLACEHOLDER to agree with partner NGOs. Bookings hold no meal point capacity until marked ready. |
+| Food rescue (Tier 3 in Source-of-Truth.md) | Built at the team's request. A listing starts its own food run; it never decays like a report but stops being dispatchable at ready time + the pickup window (checked at the food check and at matching, not after a volunteer accepts), and is never a dedupe target. No cooked time or temperature (decided 2026-12-17): the volunteer judges the food at pickup. A donor can book ahead (ready at); nothing is dispatched until they mark it ready with the tray photo. Packs go to meal points, not yet to individual people sleeping outside. | `PICKUP_WINDOW_MS` (3 h) in `services/src/lib/food.ts` is a PLACEHOLDER to agree with partner NGOs. A booking holds meal point space until its deadline; at Food ready the hold is released and Match takes the best place again (shortcut: another run could take that space in between). |
 | WhatsApp (decided 2026-12-17) | WhatsApp is the front door for citizens and mess managers; the PWA stays for volunteers, coordinators and caretakers. Citizen photos pass through Meta's servers before our blur: accepted by the team. 112 comes in the first reply, not before the first message. Replies are free-form, so they only work within WhatsApp's 24-hour window; pushed Assigned/Resolved updates need approved templates (not built: citizens type STATUS). Amazon Connect was dropped: it cannot order Indian numbers. | Context `whatsappWabaId` and `whatsappPhoneNumberId` (after linking the WABA in the console), or `whatsappMetaPhoneNumberId` for Meta's Cloud API directly (decided 2026-12-17 for the demo on Meta's test number: public webhook checked with the app secret, token in Secrets Manager). Absent: no WhatsApp resources. |
 | Timers | One-off EventBridge Scheduler schedules (group `wrd-timers`, delete after run) call one timer Lambda. Delivery is at least once, so wave and no-movement handlers check ticket state and version and do nothing if it changed. | `WAVES`, `WAVE_GAP_MS`, `NO_MOVEMENT_MS` in `core/dispatch.ts`. |
 | Freshness timers (Tier 2) | Computed lazily from timestamps at match and accept time, so they need no scheduler. A 5-minute EventBridge Scheduler sweep releases expired supply holds. | n/a |

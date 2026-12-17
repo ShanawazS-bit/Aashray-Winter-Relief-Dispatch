@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import CoordinatorMap, { type Pin } from '../components/CoordinatorMap';
 import { VolunteerLoginModal } from '../components/LoginModal';
+import { StockEditor } from '../components/StockEditor';
 import {
   AlertTriangleIcon,
   BottomNav,
@@ -16,11 +17,9 @@ import {
   BrutalToast,
   DemoBanner,
   MapPinIcon,
-  MinusIcon,
   MobileShell,
   NavigationIcon,
   PhoneCallIcon,
-  PlusIcon,
   TopBar,
   type BottomNavItem,
 } from '../components/ui';
@@ -31,6 +30,7 @@ import {
   getCoordinatorTicket,
   listCoordinatorQueue,
   listCoordinatorSupply,
+  setCoordinatorStock,
   listCoordinatorVolunteers,
   listCoordinatorTickets,
   listVolunteerTickets,
@@ -177,9 +177,6 @@ export default function Coordinator() {
   const [closeTarget, setCloseTarget] = useState<CoordinatorTicketView | null>(null);
   const [requeueTarget, setRequeueTarget] = useState<CoordinatorTicketView | null>(null);
 
-  // Local shelter inventory demo steppers (since GET /coordinator/supply is read-only)
-  const [localBedsDelta, setLocalBedsDelta] = useState(0);
-  const [localBlanketsDelta, setLocalBlanketsDelta] = useState(0);
 
   const mapPins = useMemo<Pin[]>(() => {
     if (isCoordinator) {
@@ -286,9 +283,7 @@ export default function Coordinator() {
 
   const supplyList = coordSupply.data ?? [];
   const firstShelter = supplyList.find((s) => s.type === 'shelter_bed');
-  const firstBlanket = supplyList.find((s) => s.type === 'blanket_bundle');
-  const freeBedsCount = Math.max(0, (firstShelter?.available ?? 4) + localBedsDelta);
-  const blanketsCount = Math.max(0, (firstBlanket?.available ?? 18) + localBlanketsDelta);
+  const freeBedsCount = firstShelter?.available ?? 4; // 4: the demo preview's fake count when not signed in
 
   const pickupCount = isCoordinator ? (coordTickets.data?.length ?? 0) : (volTickets.data?.length ?? 2);
   const shelterCount = isCoordinator ? (coordSupply.data?.filter((s) => s.type === 'shelter_bed').length ?? 0) : 2;
@@ -419,81 +414,27 @@ export default function Coordinator() {
             {/* Top Card: SHELTER INVENTORY */}
             <BrutalCard style={{ padding: '14px' }}>
               <div className="nb-eyebrow" style={{ color: '#0D0D0D', marginBottom: 10 }}>
-                {firstShelter ? firstShelter.name.replace('', '').toUpperCase() : 'SHELTER #2 INVENTORY'}
+                SHELTER AND SUPPLY STOCK
               </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div style={{ border: '2px solid #0D0D0D', borderRadius: 10, padding: '8px 12px', background: '#EDDBBB' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontSize: 15, fontWeight: 800 }}>Free Beds: {freeBedsCount}</span>
-                    <div className="nb-stepper-controls">
-                      <button
-                        type="button"
-                        className="nb-stepper-btn"
-                        aria-label="Decrease free beds"
-                        onClick={() => setLocalBedsDelta((d) => (freeBedsCount > 0 ? d - 1 : d))}
-                        style={{ width: 38, height: 38, minHeight: 38, background: 'var(--accent-pine)', color: '#FFFFFF' }}
-                      >
-                        <MinusIcon size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="nb-stepper-btn"
-                        aria-label="Increase free beds"
-                        onClick={() => setLocalBedsDelta((d) => d + 1)}
-                        style={{ width: 38, height: 38, minHeight: 38, background: 'var(--accent-pine)', color: '#FFFFFF' }}
-                      >
-                        <PlusIcon size={16} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ border: '2px solid #0D0D0D', borderRadius: 10, padding: '8px 12px', background: '#EDDBBB' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <span style={{ fontSize: 15, fontWeight: 800 }}>Blankets: {blanketsCount}</span>
-                    <div className="nb-stepper-controls">
-                      <button
-                        type="button"
-                        className="nb-stepper-btn"
-                        aria-label="Decrease blankets"
-                        onClick={() => setLocalBlanketsDelta((d) => (blanketsCount > 0 ? d - 1 : d))}
-                        style={{ width: 38, height: 38, minHeight: 38, background: 'var(--accent-pine)', color: '#FFFFFF' }}
-                      >
-                        <MinusIcon size={16} />
-                      </button>
-                      <button
-                        type="button"
-                        className="nb-stepper-btn"
-                        aria-label="Increase blankets"
-                        onClick={() => setLocalBlanketsDelta((d) => d + 1)}
-                        style={{ width: 38, height: 38, minHeight: 38, background: 'var(--accent-pine)', color: '#FFFFFF' }}
-                      >
-                        <PlusIcon size={16} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <p className="nb-muted" style={{ margin: '8px 0 10px', fontSize: 12 }}>
-                {firstShelter
-                  ? `Last confirmed: ${new Date(firstShelter.lastConfirmed).toLocaleTimeString()} • Local demo preview`
-                  : 'Last updated: 14 mins ago • Local demo state'}
-              </p>
-
-              <BrutalButton
-                variant="primary"
-                fullWidth
-                onClick={() =>
-                  setToast({
-                    msg: 'Demo inventory preview updated locally (GET /coordinator/supply is read-only on backend).',
-                    tone: 'success',
-                  })
-                }
-              >
-                Update Shelter Inventory
-              </BrutalButton>
+              {isCoordinator ? (
+                supplyList.length > 0 ? (
+                  <StockEditor
+                    items={supplyList}
+                    save={async (id, n, open) => {
+                      await setCoordinatorStock(id, n, open);
+                      await coordSupply.refresh();
+                    }}
+                    onDone={(msg, tone) => setToast({ msg, tone })}
+                  />
+                ) : (
+                  <p className="nb-muted" style={{ margin: 0 }}>{coordSupply.error ?? 'No shelters, depots or meal points in this map area.'}</p>
+                )
+              ) : (
+                <p className="nb-muted" style={{ margin: 0, fontSize: 13 }}>
+                  Coordinators and shelter caretakers update stock here. Sign in to see the [FAKE] seed shelters.
+                </p>
+              )}
             </BrutalCard>
 
             {/* Bottom Card: REGISTERED VOLUNTEERS */}
@@ -987,6 +928,14 @@ function TicketDetailModal({
               <div><strong>Coords:</strong> {t.lat.toFixed(5)}, {t.lng.toFixed(5)}</div>
               <div><strong>Headcount:</strong> {t.triage?.headcount ?? '—'} • <strong>Landmarks:</strong> {t.triage?.landmarks.join(', ') || '—'}</div>
               {t.supplyHold && <div><strong>Supply Hold:</strong> {t.supplyHold.name} ×{t.supplyHold.quantity}</div>}
+              {t.food && (
+                <div>
+                  <strong>Food:</strong> {t.food.portions} {t.food.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels' : 'packed meals'}
+                  {t.status === 'booked'
+                    ? ` • booked, ready at ${new Date(t.food.readyAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                    : ` • pickup by ${new Date(t.food.safeUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                </div>
+              )}
             </div>
 
             {!['helped', 'declined', 'not_found', 'closed_by_coordinator'].includes(t.status) && (

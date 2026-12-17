@@ -257,9 +257,16 @@ D1 Coordinator approve failed (invalid DynamoDB condition). D2 WhatsApp webhook 
 
 17.5 Food made simpler, plus ready-at booking (17 Dec 2026)
 * The team made food rescue the main pitch (party and wedding surplus) and asked for less friction: cooked time and temperature are gone from the website, WhatsApp and the Cedar policy. Tradeoff: the app can no longer refuse food by age or temperature at intake; the volunteer judges it at pickup, and ready food not matched within 3 h (placeholder) is never dispatched; once a volunteer accepts, pickup time is not checked.
-* Ready-at booking: a caterer books a pickup 15 min to 24 h ahead. Coordinators see it on the map; volunteers see nothing until the donor taps Food ready with the tray photo (the tray-photo rule is kept). Unmarked bookings close by timer and their photo is deleted. Not built: holding meal point capacity at booking time, and booking by WhatsApp.
+* Ready-at booking: a caterer books a pickup 15 min to 24 h ahead. Coordinators see it on the map; volunteers see nothing until the donor taps Food ready with the tray photo (the tray-photo rule is kept). Unmarked bookings close by timer and their photo is deleted. Holding meal point space at booking and booking by WhatsApp were added overnight (17.7).
 
 * Voice notes: the AWS organization's SCP denies Amazon Transcribe in every region for this account. The team chose a free external transcriber: Groq's hosted open Whisper. Tradeoff: donor recordings now go to a non-AWS company (recorded as an exception in claude.md); the alternative, Whisper inside a Lambda, avoided that but meant big containers, slow cold starts and weaker Hindi.
+
+17.7 Overnight build (17 Dec 2026)
+* Stock counts come from the NGOs: a shelter caretaker sets its own free beds and meal point portions and whether it is open tonight; coordinators correct any item (blanket depots). Before this, counts were fixed seed data and the coordinator's steppers changed only the screen. Runs already holding stock keep it; the count is "free now". Sharded shelters are set in one transaction.
+* A booking now holds meal point space until its deadline, picked by the same ranking as matching. Tradeoff: at Food ready the hold is released and matching takes the best place again, so another run could take it in that moment; holding straight through would need the match step to adopt an existing hold.
+* Booking over WhatsApp: "das baje raat" in a voice note books for 22:00 IST. The model only gives a clock time; code decides the date and the bounds, and never guesses a time it cannot read. The tray photo is sent when packed and marks it ready.
+* A number that chatted as a citizen becomes a donor chat as soon as it is linked; the webhook has its own WAF rate rule.
+* Not built: new food destinations from citizen reports (each needs a caretaker account for the handoff code), and geocoding typed place names (donors send a pin or name a past pickup point).
 
 17.6 Still open
 * The Groq API key must be typed into its Secrets Manager secret by a person (output GroqSecretName). Until then voice notes get the "list on the website" reply.

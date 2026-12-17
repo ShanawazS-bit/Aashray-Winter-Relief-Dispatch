@@ -22,6 +22,7 @@ Open http://localhost:5173. The API runs in memory on port 8787 with tap-based t
 2. **Coordinator**: go to `/staff`, pick **[FAKE] Coordinator**, then open the ticket. It shows the blurred photo, extracted headcount and urgency, the held shelter bed and the audit trail.
 3. **Night dispatch** (10 PM to 6 AM IST, or any run that would end after 10 PM): pick **[FAKE] Asha** and accept. The ticket waits for a second volunteer and the reporter still sees **Received**. Then pick **[FAKE] Ravi** and accept. The ticket is assigned and the reporter sees **Assigned**. In daytime, one accept assigns it. **[FAKE] NGO Partner Van** can go alone at night.
 4. **Handoff**: pick the caretaker of the shelter named on the run (for example **[FAKE] Caretaker, Jama Masjid**) and generate a code. Switch back to the volunteer: take the drop-off photo, enter the code, then tap **Helped**. The reporter sees **Resolved**.
+5. **Stock**: on `/caretaker`, under **Tonight's Stock**, the caretaker sets free beds and meal point portions and marks the place open or closed. Coordinators correct any item (blanket depots) on the **Shelters** tab.
 
 To demo daytime rules at night (or the reverse), shift the dev server clock: `curl -X POST localhost:8787/dev/clock -d '{"offsetMs": -36000000}'`.
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { VolunteerLoginModal } from '../components/LoginModal';
+import { StockEditor } from '../components/StockEditor';
 import {
   BottomNav,
   BrutalButton,
@@ -13,8 +14,11 @@ import {
 } from '../components/ui';
 import {
   errorText,
+  getCaretakerStock,
   issueCaretakerCode,
   listCaretakerIncoming,
+  setCaretakerStock,
+  type StockItem,
   type CaretakerCodeResponse,
   type CaretakerIncomingItem,
 } from '../lib/api';
@@ -44,6 +48,8 @@ export default function Caretaker() {
     8_000,
     [hasRole],
   );
+
+  const stock = usePoll(() => (hasRole ? getCaretakerStock() : Promise.resolve<StockItem[]>([])), 30_000, [hasRole]);
 
   async function issue(ticketId: string) {
     setBusyId(ticketId);
@@ -127,6 +133,26 @@ export default function Caretaker() {
             </p>
           </BrutalCard>
         )}
+
+        {hasRole && (stock.data?.length ?? 0) > 0 && (
+          <>
+            <SectionHeaderBox>Tonight's Stock</SectionHeaderBox>
+            <BrutalCard style={{ padding: '14px' }}>
+              <p className="nb-muted" style={{ margin: '0 0 10px', fontSize: 12.5, fontWeight: 600 }}>
+                Count what is free right now. Runs already on their way keep their place.
+              </p>
+              <StockEditor
+                items={stock.data!}
+                save={async (id, n, open) => {
+                  await setCaretakerStock(id, n, open);
+                  await stock.refresh();
+                }}
+                onDone={(msg, tone) => setToast({ msg, tone })}
+              />
+            </BrutalCard>
+          </>
+        )}
+        {hasRole && stock.error && <p className="error" style={{ margin: 0 }}>{stock.error}</p>}
 
         {hasRole &&
           list.data?.map((t) => (
