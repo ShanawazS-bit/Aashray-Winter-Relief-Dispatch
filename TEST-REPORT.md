@@ -5,6 +5,31 @@ Stack `WinterReliefDispatch`, Sydney (ap-southeast-2), with WhatsApp in Meta Clo
 - Web app: https://main.dppsyjf4soul3.amplifyapp.com
 - API: https://5qh1cmf8xa.execute-api.ap-southeast-2.amazonaws.com/v1/
 
+## Full test pass, top down (2026-12-18, after the coordinator tracking deploy)
+
+| Layer | What | Result |
+|---|---|---|
+| White-box | Coverage over services/src and web/src/lib | 90.1% lines, 88.2% branches. Untaken rule branches found and now covered: food past its pickup window at the food check and at matching, the eligibility cut-off at `safeUntil` exactly, coordinator close/requeue errors, report intake token/location refusals, cancel of unknown reports, caretaker with no shelter |
+| Integration | Whole suite with DynamoDB Local, stack tests, `cdk synth` | 418 passed, 23 skipped (live); synth exit 0; typecheck and lint clean |
+| Black-box | Live API against AWS (22 tests, incl. new AT-24 reporter cancel and team position in ST-05) | 22/22 passed |
+| Acceptance (citizen, live site) | Report with photo, taps, submit; status shows only Received/Assigned/Resolved; two-step cancel; Closed and photo deleted | Passed |
+| Acceptance (staff, local dev) | Coordinator map with team pin and "on the way", queue, approvals listed first with count, approve | Passed |
+
+### Defects found and fixed (in code, not yet published)
+
+| # | Defect | Fix |
+|---|---|---|
+| D-1 | Report screen step 1 had no 112 button (claude.md: 112 before anything is submitted) | "Emergency? Call 112" on every step |
+| D-2 | "Use Demo GPS (Kolkata)": a demo report landed outside Jharkhand, so nothing could match | Demo GPS is Ranchi, where the [FAKE] seed is |
+| D-3 | Volunteer map showed made-up bed and bundle counts | Sample pins labelled [FAKE] with no counts |
+
+### Not checked
+
+- The service worker does not register inside the app's browser pane; `/sw.js` is served correctly, so check on a phone.
+- A volunteer's real GPS sharing on a phone (covered by tests, not by hand).
+- Caretaker and donor screens by hand (their API paths pass live).
+- Minor: the status page prints its message twice and shows "Share my impact" on a cancelled report.
+
 ## Acceptance against claude.md, and how far we went off the loop (2026-12-17)
 
 ### Every non-negotiable rule, and where it is proven

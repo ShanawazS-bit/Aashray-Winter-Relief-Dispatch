@@ -60,9 +60,10 @@ const CLOSE_REASONS: CoordinatorCloseReason[] = [
 ];
 
 const DEMO_SHELTER_PINS: Pin[] = [
-  { id: 'demo-sh-1', lat: 23.3977, lng: 85.3291, kind: 'shelter', title: 'Morabadi Shelter', subtitle: '6 Free Beds' },
-  { id: 'demo-sh-2', lat: 23.3195, lng: 85.3583, kind: 'shelter', title: 'Namkum Basera', subtitle: '4 Free Beds' },
-  { id: 'demo-bl-1', lat: 23.3617, lng: 85.3173, kind: 'blankets', title: 'Pickup: Blankets', subtitle: 'Main Road Depot (20)' },
+  // Volunteers cannot read live stock (coordinators only), so these are labelled samples with no counts.
+  { id: 'demo-sh-1', lat: 23.3977, lng: 85.3291, kind: 'shelter', title: '[FAKE] Morabadi Shelter', subtitle: 'Sample location' },
+  { id: 'demo-sh-2', lat: 23.3195, lng: 85.3583, kind: 'shelter', title: '[FAKE] Namkum Basera', subtitle: 'Sample location' },
+  { id: 'demo-bl-1', lat: 23.3617, lng: 85.3173, kind: 'blankets', title: '[FAKE] Blanket depot', subtitle: 'Sample location' },
 ];
 
 /** "40 s ago", "3 min ago": how fresh a team position is. */
@@ -305,10 +306,9 @@ export default function Coordinator() {
 
   const supplyList = coordSupply.data ?? [];
   const firstShelter = supplyList.find((s) => s.type === 'shelter_bed');
-  const freeBedsCount = firstShelter?.available ?? 4; // 4: the demo preview's fake count when not signed in
 
-  const pickupCount = isCoordinator ? (coordTickets.data?.length ?? 0) : (volTickets.data?.length ?? 2);
-  const shelterCount = isCoordinator ? (coordSupply.data?.filter((s) => s.type === 'shelter_bed').length ?? 0) : 2;
+  const pickupCount = isCoordinator ? (coordTickets.data?.length ?? 0) : (volTickets.data?.length ?? 0);
+  const shelterCount = isCoordinator ? (coordSupply.data?.filter((s) => s.type === 'shelter_bed').length ?? 0) : 0;
 
   return (
     <MobileShell hasBottomNav>
@@ -423,7 +423,7 @@ export default function Coordinator() {
             {/* Bottom Summary Card */}
             <BrutalCard style={{ padding: '13px 14px' }}>
               <div style={{ fontSize: 15.5, fontWeight: 800, marginBottom: 6 }}>
-                {pickupCount} Nearby Pickups • {shelterCount} Shelters
+                {pickupCount} Nearby Pickups{isCoordinator ? ` • ${shelterCount} Shelters` : ''}
               </div>
               <ul style={{ margin: '0 0 12px', paddingLeft: 18, fontSize: 13, fontWeight: 600, color: '#0D0D0D' }}>
                 {isCoordinator && (coordTickets.data?.length ?? 0) > 0 ? (
@@ -434,8 +434,8 @@ export default function Coordinator() {
                   ))
                 ) : (
                   <>
-                    <li>Blanket Pickup: Main Road Depot (20 bundles)</li>
-                    <li>{firstShelter?.name.replace('', '') ?? 'Morabadi Night Shelter'}: {freeBedsCount} Free Beds</li>
+                    <li>{firstShelter ? `${firstShelter.name}: ${firstShelter.available} free` : 'Shelter pins on this map are samples ([FAKE])'}</li>
+                    <li>Your runs and their destinations are on the Tasks page</li>
                   </>
                 )}
               </ul>

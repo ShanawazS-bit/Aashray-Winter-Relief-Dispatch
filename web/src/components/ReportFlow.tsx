@@ -38,7 +38,8 @@ interface GeoFix {
   label: string;
 }
 
-const DEMO_KOLKATA: GeoFix = { lat: 22.5867, lng: 88.4171, label: 'SALT LAKE' };
+// Ranchi: where the [FAKE] seed shelters and meal points are, so a demo report can be matched.
+const DEMO_RANCHI: GeoFix = { lat: 23.3441, lng: 85.3096, label: 'RANCHI' };
 
 export interface ReportFlowProps {
   /** Provided when rendered inside Home's BottomSheet; omitted on `/report`. */
@@ -215,6 +216,11 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
           </span>
         </div>
 
+        {/* claude.md: 112 is on screen before anything is submitted, on every step. */}
+        <a href="tel:112" className="nb-pill nb-pill--terracotta" style={{ alignSelf: 'center', fontWeight: 800, textDecoration: 'none' }}>
+          {t('Emergency? Call 112')}
+        </a>
+
         {/* STEP 1 — CAPTURE */}
         {step === 1 && (
           <>
@@ -318,11 +324,11 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
                   type="button"
                   className="nb-pill nb-pill--terracotta"
                   onClick={() => {
-                    setGeo(DEMO_KOLKATA);
+                    setGeo(DEMO_RANCHI);
                     setGeoDenied(false);
                   }}
                 >
-                  {t('Use Demo GPS (Kolkata)')}
+                  {t('Use Demo GPS (Ranchi)')}
                 </button>
               </div>
             )}

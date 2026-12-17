@@ -589,3 +589,35 @@ describe('reporter cancels their own report', () => {
     expect((await cancel(child)).body).toEqual({ error: 'SAFEGUARDING_NOT_CANCELLABLE' });
   });
 });
+
+describe('coordinator, report and stock error paths (black-box through the router)', () => {
+  it('close: unknown reason, unknown ticket, already closed; requeue only escalated or stale', async () => {
+    const r = await report();
+    expect((await call('POST', `/coordinator/tickets/${r.reportId}/close`, { reason: 'BORED' }, COORD)).body).toEqual({ error: 'INVALID_REASON' });
+    expect((await call('POST', `/coordinator/tickets/${randomUUID()}/close`, { reason: 'OTHER' }, COORD)).status).toBe(404);
+    expect((await call('POST', `/coordinator/tickets/${r.reportId}/requeue`, {}, COORD)).body).toEqual({ error: 'NOT_REQUEUEABLE' });
+    expect((await call('POST', `/coordinator/tickets/${randomUUID()}/requeue`, {}, COORD)).status).toBe(404);
+    expect((await call('POST', `/coordinator/tickets/${r.reportId}/close`, { reason: 'DECLINED' }, COORD)).body).toEqual({ status: 'declined' });
+    expect((await call('POST', `/coordinator/tickets/${r.reportId}/close`, { reason: 'OTHER' }, COORD)).body).toEqual({ error: 'ALREADY_CLOSED' });
+    expect((await call('GET', `/coordinator/tickets/${randomUUID()}`, {}, COORD)).status).toBe(404);
+    // Declined help is a valid final state, and the reporter sees only Resolved.
+    expect(await r.status()).toMatchObject({ state: 'Resolved' });
+  });
+
+  it('report intake refuses a bad status token or location; a cancel of an unknown report looks like a wrong token', async () => {
+    const reportId = randomUUID();
+    await call('POST', '/reports/upload', { reportId });
+    const base = { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now() };
+    expect((await call('POST', '/reports', { ...base, statusToken: 'short' })).body).toEqual({ error: 'INVALID_TOKEN' });
+    expect((await call('POST', '/reports', { ...base, lat: 91 })).body).toEqual({ error: 'INVALID_LOCATION' });
+    expect((await call('POST', `/reports/${randomUUID()}/cancel`, {}, undefined, { 'x-status-token': 'x'.repeat(43) })).status).toBe(404);
+    expect((await call('POST', `/reports/${reportId}/cancel`, {}, undefined, {})).status).toBe(404); // no token
+    expect((await call('POST', '/reports/not-a-uuid/cancel', {}, undefined, { 'x-status-token': 'x' })).status).toBe(404);
+  });
+
+  it('a caretaker account with no shelter cannot read or set stock', async () => {
+    const noShelter: Principal = { userId: 'care-x', groups: ['caretaker'] };
+    expect((await call('GET', '/caretaker/stock', {}, noShelter)).body).toEqual({ error: 'NO_SHELTER' });
+    expect((await call('POST', '/caretaker/stock', { itemId: 'shelter-fake-01', available: 1 }, noShelter)).body).toEqual({ error: 'NO_SHELTER' });
+  });
+});

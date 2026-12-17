@@ -226,3 +226,40 @@ describe('match: Cedar decides, Amazon Location orders', () => {
     expect(d.repo.holds.get(id)!.itemId).toBe(pick.itemId);
   });
 });
+
+describe('food past its pickup window is never dispatched (checked at the food check and at matching)', () => {
+  const DONOR = { userId: 'donor-fake-1', groups: ['donor' as const] };
+  async function listed() {
+    const listingId = randomUUID();
+    await d.images.put(`raw/${listingId}.jpg`, JPEG, 'image/jpeg');
+    const r = await route(d, {
+      method: 'POST',
+      path: '/donor/listings',
+      principal: DONOR,
+      headers: {},
+      body: { listingId, packaging: 'INDIVIDUAL_PACKS', portions: 10, pickupName: '[FAKE] Hall', ...RANCHI },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(started).toContain(listingId);
+    return listingId;
+  }
+
+  it('at the food check: the workflow waited past the window, so it goes to a coordinator', async () => {
+    const id = await listed();
+    expect(await blurStep(d, id)).toEqual({ next: 'continue' });
+    clock.advance(3 * 3600_000); // the whole placeholder window
+    expect(await triageStep(d, id)).toEqual({ next: 'stop' });
+    expect(await d.repo.getTicket(id)).toMatchObject({ status: 'escalated', escalationReason: 'FOOD_TOO_OLD' });
+  });
+
+  it('at matching: checked food that reaches the window before a match is not held or sent', async () => {
+    const id = await listed();
+    await blurStep(d, id);
+    expect(await triageStep(d, id)).toEqual({ next: 'continue' });
+    clock.advance(3 * 3600_000);
+    const meals = [...d.repo.supply.values()].filter((i) => i.type === 'meal_point').map((i) => i.available);
+    expect(await matchStep(d, id)).toEqual({ next: 'stop' });
+    expect(await d.repo.getTicket(id)).toMatchObject({ status: 'escalated', escalationReason: 'FOOD_TOO_OLD' });
+    expect([...d.repo.supply.values()].filter((i) => i.type === 'meal_point').map((i) => i.available)).toEqual(meals);
+  });
+});

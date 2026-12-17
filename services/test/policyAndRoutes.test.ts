@@ -214,3 +214,13 @@ describe('ranking by travel time', () => {
     geo.restore();
   });
 });
+
+describe('eligibility: the pickup window, in code before Cedar', () => {
+  it('a meal point is eligible only while the food is inside its pickup window', () => {
+    const meals = item({ itemId: 'm', type: 'meal_point', available: 50, servesBulk: true });
+    const ctx = (safeUntil: number) => ({ lat: 0, lng: 0, headcount: 10, distanceKm: 2, nowMs: NOW, food: { packaging: 'INDIVIDUAL_PACKS' as const, portions: 10, safeUntil } });
+    expect(isEligible(meals, ctx(NOW + 1))).toBe(true);
+    expect(isEligible(meals, ctx(NOW))).toBe(false); // the window closes at safeUntil exactly
+    expect(isEligible(meals, ctx(NOW - 1))).toBe(false);
+  });
+});
