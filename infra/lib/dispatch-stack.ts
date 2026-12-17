@@ -460,13 +460,20 @@ export class DispatchStack extends Stack {
               generateSecretString: { secretStringTemplate: JSON.stringify({ accessToken: '', appSecret: '' }), generateStringKey: 'verifyToken', excludePunctuation: true, passwordLength: 40 },
             })
           : undefined;
+      // Groq (hosted open Whisper) for donor voice notes: the org SCP blocks Amazon Transcribe here.
+      // The apiKey is filled in by a person; until then voice notes get the "list on the website" reply.
+      const groqSecret = new secrets.Secret(this, 'GroqApiKeySecret', {
+        description: 'Groq API key for donor voice-note transcription: fill in apiKey',
+        generateSecretString: { secretStringTemplate: JSON.stringify({ apiKey: '' }), generateStringKey: 'unused', excludePunctuation: true },
+      });
+      new CfnOutput(this, 'GroqSecretName', { value: groqSecret.secretName });
       if (wa.mode === 'social') {
         waKey.grant(fromService('social-messaging.amazonaws.com'), 'kms:GenerateDataKey*', 'kms:Decrypt');
         inbound.addToResourcePolicy(new iam.PolicyStatement({ actions: ['sns:Publish'], principals: [fromService('social-messaging.amazonaws.com')], resources: [inbound.topicArn] }));
       }
 
       whatsappFn = fn('WhatsApp', 'whatsapp.ts', 'handler', {
-        timeout: Duration.seconds(90), // includes waiting for a ~15 s voice note to transcribe
+        timeout: Duration.seconds(90), // includes a voice note's transcription (Groq, up to 30 s)
         environment: {
           PEPPER_SECRET_ARN: pepper.secretArn,
           BEDROCK_MODEL_ID: modelParam.stringValue,
@@ -479,8 +486,10 @@ export class DispatchStack extends Stack {
           P0_TOPIC_ARN: p0.topicArn,
           P2_TOPIC_ARN: p2.topicArn,
           WEB_URL: amplifyOrigin, // donor sign-up link in replies
+          GROQ_SECRET_ARN: groqSecret.secretArn,
         },
       });
+      groqSecret.grantRead(whatsappFn);
       inbound.addSubscription(new snsSubs.LambdaSubscription(whatsappFn));
       tickets.grantReadWriteData(whatsappFn); // reports, food runs, chat sessions (CHAT#)
       events.grantWriteData(whatsappFn);
@@ -491,16 +500,9 @@ export class DispatchStack extends Stack {
       p2.grantPublish(whatsappFn);
       grantBedrock(whatsappFn);
       key.grantEncryptDecrypt(whatsappFn);
-      // Media lands in raw/ (photos, read only by blur) and voice/; Transcribe reads voice/ and writes
-      // transcripts/ with this function's permissions. It never reads raw/.
-      whatsappFn.addToRolePolicy(s3Policy(['s3:PutObject', 's3:DeleteObject'], ['raw/', 'voice/', 'transcripts/']));
-      whatsappFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['voice/', 'transcripts/']));
-      whatsappFn.addToRolePolicy(
-        new iam.PolicyStatement({
-          actions: ['transcribe:StartTranscriptionJob', 'transcribe:GetTranscriptionJob', 'transcribe:DeleteTranscriptionJob'],
-          resources: [`arn:aws:transcribe:${this.region}:${this.account}:transcription-job/wa-*`],
-        }),
-      );
+      // Media lands in raw/ (photos, read only by blur) and voice/ (read here to send to Groq). It never reads raw/.
+      whatsappFn.addToRolePolicy(s3Policy(['s3:PutObject', 's3:DeleteObject'], ['raw/', 'voice/']));
+      whatsappFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['voice/']));
       if (wa.mode === 'social') {
         const phoneArn = `arn:aws:social-messaging:${this.region}:${this.account}:phone-number-id/${wa.phoneNumberId.replace(/^phone-number-id-/, '')}`;
         whatsappFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['social-messaging:SendWhatsAppMessage', 'social-messaging:GetWhatsAppMessageMedia'], resources: [phoneArn] }));

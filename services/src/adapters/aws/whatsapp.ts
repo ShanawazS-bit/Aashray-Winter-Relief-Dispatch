@@ -1,15 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand, type ConverseCommandInput } from '@aws-sdk/client-bedrock-runtime';
 import { GetWhatsAppMessageMediaCommand, SendWhatsAppMessageCommand, SocialMessagingClient } from '@aws-sdk/client-socialmessaging';
-import {
-  ConflictException,
-  DeleteTranscriptionJobCommand,
-  GetTranscriptionJobCommand,
-  StartTranscriptionJobCommand,
-  TranscribeClient,
-} from '@aws-sdk/client-transcribe';
-import { log } from '../../lib/log.js';
 import { voicePrompt } from '../../lib/voice.js';
-import type { ImageStore, ListingModel, Messenger, Transcriber } from '../../core/ports.js';
+import type { ListingModel, Messenger } from '../../core/ports.js';
 
 /** Meta Cloud API version AWS End User Messaging Social accepts ("v20" and later). */
 const META_API_VERSION = 'v20.0';
@@ -38,65 +30,6 @@ export class SocialMessenger implements Messenger {
       new GetWhatsAppMessageMediaCommand({ mediaId, originationPhoneNumberId: this.phoneNumberId, destinationS3File: { bucketName: this.bucket, key } }),
     );
     return (r.mimeType ?? '').split(';')[0]!.trim();
-  }
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Batch Transcribe on a stored voice note, Hindi and Indian English (code-switching allowed).
- * shortcut: polls inside the Lambda (notes are ~15 s, jobs take seconds); move to the Transcribe
- * EventBridge state-change event if notes get long or jobs queue.
- */
-export class TranscribeTranscriber implements Transcriber {
-  constructor(
-    private bucket: string,
-    private images: ImageStore,
-    private kmsKeyArn: string,
-    private maxWaitMs = 45_000,
-    private client = new TranscribeClient({}),
-  ) {}
-
-  async transcribe(mediaKey: string, jobName: string) {
-    const outputKey = `transcripts/${jobName}.json`;
-    try {
-      await this.client.send(
-        new StartTranscriptionJobCommand({
-          TranscriptionJobName: jobName,
-          Media: { MediaFileUri: `s3://${this.bucket}/${mediaKey}` },
-          MediaFormat: 'ogg',
-          IdentifyMultipleLanguages: true,
-          LanguageOptions: ['hi-IN', 'en-IN'],
-          OutputBucketName: this.bucket,
-          OutputKey: outputKey,
-          OutputEncryptionKMSKeyId: this.kmsKeyArn,
-        }),
-      );
-    } catch (e) {
-      // Refused (an org SCP blocks Transcribe in this account): reply now instead of failing and retrying.
-      if ((e as { name?: string }).name === 'AccessDeniedException') {
-        log.warn('transcription not allowed', { jobName });
-        return undefined;
-      }
-      if (!(e instanceof ConflictException)) throw e; // a retried message: the job already exists
-    }
-    try {
-      for (const start = Date.now(); Date.now() - start < this.maxWaitMs; await sleep(2_000)) {
-        const j = await this.client.send(new GetTranscriptionJobCommand({ TranscriptionJobName: jobName }));
-        const status = j.TranscriptionJob?.TranscriptionJobStatus;
-        if (status === 'FAILED') {
-          log.warn('transcription failed', { jobName });
-          return undefined;
-        }
-        if (status === 'COMPLETED') return JSON.parse(new TextDecoder().decode(await this.images.get(outputKey))) as unknown;
-      }
-      log.warn('transcription timed out', { jobName });
-      return undefined;
-    } finally {
-      // Nothing of the voice note outlives this call: delete the transcript and the job record.
-      await this.images.delete(outputKey).catch(() => undefined);
-      await this.client.send(new DeleteTranscriptionJobCommand({ TranscriptionJobName: jobName })).catch(() => undefined);
-    }
   }
 }
 

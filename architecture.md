@@ -54,8 +54,8 @@ WhatsApp front door (AWS End User Messaging Social -> SNS, own KMS key -> WhatsA
   Citizen: photo (GetWhatsAppMessageMedia -> raw/<reportId>.jpg) + location pin, either order
            -> submitReport (the same dedupe and workflow; it starts when the second part arrives,
            not on an S3 event). CHILD -> safeguarding. STATUS -> Received | Assigned | Resolved.
-  Donor (number linked on /donor, coordinator-approved): voice note -> voice/<id>.ogg -> Transcribe
-           (hi-IN / en-IN, polled; audio, transcript and job deleted at once) -> Bedrock extracts
+  Donor (number linked on /donor, coordinator-approved): voice note -> voice/<id>.ogg -> Groq
+           Whisper (org SCP blocks Transcribe; one HTTPS call, audio deleted at once) -> Bedrock extracts
            portions, packaging and picks one of the donor's own past pickup points by number ->
            validated in code. Then tray photo, pickup pin if no point matched -> postListing
            (the same checks as the app). No booking ahead on WhatsApp yet.

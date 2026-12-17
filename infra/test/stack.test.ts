@@ -70,9 +70,11 @@ describe('infrastructure rules', () => {
     t.hasResourceProperties('AWS::DynamoDB::Table', { GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'byPhone' })]) });
     const wa = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('WhatsApp'))![1]);
     expect(wa).toContain('social-messaging:SendWhatsAppMessage');
-    expect(wa).toContain('transcription-job/wa-*');
     expect(wa).not.toMatch(/Supply/);
-    expect(wa).not.toContain('"transcribe:*"');
+    expect(wa).not.toContain('transcribe:'); // the org SCP blocks Transcribe; voice goes to Groq
+    expect(wa).toMatch(/GroqApiKeySecret/); // reads only its own Groq key secret
+    const others = Object.entries(t.findResources('AWS::IAM::Policy')).filter(([id]) => !id.startsWith('WhatsApp'));
+    expect(others.filter(([, p]) => JSON.stringify(p).includes('GroqApiKeySecret'))).toEqual([]);
     for (const prefix of ['voice/', 'transcripts/']) {
       t.hasResourceProperties('AWS::S3::Bucket', { LifecycleConfiguration: { Rules: Match.arrayWith([Match.objectLike({ Prefix: prefix, ExpirationInDays: 1 })]) } });
     }

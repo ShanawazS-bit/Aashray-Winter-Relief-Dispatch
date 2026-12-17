@@ -12,7 +12,7 @@ API, live updates	API Gateway (REST and WebSocket), DynamoDB Streams
 Auth	Cognito
 Abuse protection	AWS WAF on the public report API
 Images and voice	S3 with presigned uploads, KMS encryption
-AI	Bedrock (Nova, Guardrails), Rekognition, Transcribe, Translate
+AI	Bedrock (Nova, Guardrails), Rekognition, Translate; donor voice notes via Groq (exception below)
 Workflow and timers	Step Functions, EventBridge Scheduler
 Data	DynamoDB
 Rules	Verified Permissions (Cedar)
@@ -37,6 +37,7 @@ Workflow
 Privacy and safety (IMPORTANT, never trade these for speed)
 * Blur faces before anything else reads an image. Bedrock and users only ever get the blurred copy (Bedrock reads only donor voice-note transcripts now; report triage is rules over the reporter's taps). If blurring fails, stop and send the ticket to a coordinator.
 * Accepted exception (decided 2026-12-17): WhatsApp photos pass through Meta's servers before we can blur them. Nothing of ours reads them before blur.
+* Accepted exception (decided 2026-12-17): the AWS organization's SCP blocks Amazon Transcribe in this account, so donor voice notes go to Groq's hosted open Whisper (`whisper-large-v3`, free tier). The recording is sent to Groq, then deleted from S3 at once. Only donor voice notes, never photos or reports. Back to Transcribe if the SCP is lifted.
 * Delete the raw image when the ticket closes. An S3 lifecycle rule (1 day) is the backstop.
 * Never log images, exact coordinates, phone numbers or task tokens.
 * WhatsApp numbers are stored only as a keyed hash (donors' `phoneHash`, chat `senderHash`). Voice notes and transcripts are deleted as soon as they are read.
@@ -73,7 +74,7 @@ Gotchas
 * Escalating a safeguarding ticket is always P0, decided inside `escalate()`, never by the caller.
 * Seed supply is written only on stack create. A changed seed on a live stack needs `npx tsx services/src/local/reseedSupply.ts <SupplyTable>` (same item ids overwrite; it resets [FAKE] stock).
 * `cdk deploy` alone leaves Amplify's placeholder page. Build web/ against the outputs and upload it (the web step of scripts/cloudshell-deploy.sh).
-* Never paste a Meta access token into chat, code or CDK context. It goes only into the Secrets Manager secret, typed by a person.
+* Never paste a Meta access token or Groq API key into chat, code or CDK context. Each goes only into its Secrets Manager secret, typed by a person. Send the Groq key only to api.groq.com.
 * Cloud API webhook: check X-Hub-Signature-256 on the raw body before parsing. Send the token only to Meta hosts.
 * WhatsApp free-form replies work only within 24 hours of the user's last message. A later update (Assigned, Resolved) needs a Meta-approved template.
 * Citizen-page text goes through `useT()` (web/src/lib/i18n.tsx). A server status message needs a Hindi entry with the exact English key; a test checks every one.
