@@ -1,0 +1,32 @@
+{
+  "name": "@wrd/services",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "dev": "tsx src/local/server.ts"
+  },
+  "dependencies": {
+    "@aws-lambda-powertools/logger": "^2.12.0",
+    "@aws-lambda-powertools/tracer": "^2.12.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.716.0",
+    "@aws-sdk/client-cognito-identity-provider": "^3.1192.0",
+    "@aws-sdk/client-dynamodb": "^3.716.0",
+    "@aws-sdk/client-rekognition": "^3.716.0",
+    "@aws-sdk/client-s3": "^3.716.0",
+    "@aws-sdk/client-secrets-manager": "^3.716.0",
+    "@aws-sdk/client-sfn": "^3.716.0",
+    "@aws-sdk/lib-dynamodb": "^3.716.0",
+    "@aws-sdk/s3-presigned-post": "^3.716.0",
+    "@aws-sdk/s3-request-presigner": "^3.716.0",
+    "jimp": "^1.6.0",
+    "ngeohash": "^0.6.3",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.146",
+    "@types/ngeohash": "^0.6.8",
+    "aws-sdk-client-mock": "^4.1.0",
+    "tsx": "^4.19.2"
+  }
+}

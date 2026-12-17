@@ -1,0 +1,310 @@
+import { randomUUID } from 'node:crypto';
+import { freshness } from '../lib/freshness.js';
+import { cellCentre, haversineKm, isGeohash, NEAR_PRECISION, zonesAroundCell } from '../lib/geo.js';
+import { checkCode, generateCode, newStoredCode, pseudonymize } from '../lib/handoffCode.js';
+import { decideAccept, estimateRunMs, isNightRun } from '../lib/nightRule.js';
+import type { TicketState } from '../lib/states.js';
+import { requireGroup, type Principal } from './auth.js';
+import { closeTicket } from './close.js';
+import { HttpError } from './errors.js';
+import { escalate } from './pipeline.js';
+import type { Deps, Ticket, Volunteer } from './ports.js';
+
+const OPEN: TicketState[] = ['matching', 'pending_second_accept'];
+const ON_RUN: TicketState[] = ['assigned', 'en_route', 'awaiting_handoff'];
+export const MAX_CODES_PER_TICKET = 3;
+/** Inbox radius around the volunteer's coarse cell, and the most previews returned. */
+export const INBOX_RADIUS_KM = 20;
+export const INBOX_LIMIT = 50;
+
+/** Coordinator approval gates EVERYTHING a volunteer can see. Enforced here, not in the UI. */
+async function approvedVolunteer(deps: Deps, p: Principal | undefined): Promise<Volunteer> {
+  const who = requireGroup(p, 'volunteer');
+  const v = await deps.repo.getVolunteer(who.userId);
+  if (!v || !v.approved) throw new HttpError(403, 'NOT_APPROVED');
+  return v;
+}
+
+const actor = (deps: Deps, id: string) => ({ actorRole: 'volunteer' as const, actorPseudoId: pseudonymize(deps.config.pepper, id) });
+
+function onTeam(t: Ticket, id: string) {
+  return (t.team ?? []).includes(id);
+}
+
+function isStale(deps: Deps, t: Ticket) {
+  return freshness({ baseConfidence: t.baseConfidence, lastConfirmedAtMs: t.lastConfirmedAt, nowMs: deps.clock.now() });
+}
+
+/** Preview for unassigned volunteers: coarse area only, no exact location, no image. */
+function preview(deps: Deps, t: Ticket, me: string) {
+  const f = isStale(deps, t);
+  return {
+    ticketId: t.ticketId,
+    status: t.status,
+    area: t.geohash6,
+    headcount: t.triage?.headcount ?? null,
+    urgency: t.urgency ?? null,
+    confidence: f.confidence,
+    ageMinutes: Math.floor(f.ageMs / 60_000),
+    supplyType: t.supplyHold?.type ?? null,
+    destinationName: t.supplyHold?.name ?? null,
+    night: t.nightRun === true,
+    waitingForSecond: t.status === 'pending_second_accept',
+    iAmFirstAcceptor: t.firstAcceptorId === me,
+  };
+}
+
+export async function registerVolunteer(deps: Deps, p: Principal | undefined) {
+  const who = requireGroup(p, 'volunteer');
+  const v = await deps.repo.registerVolunteer({
+    volunteerId: who.userId,
+    displayName: (who.displayName ?? 'Volunteer').slice(0, 40),
+    approved: false,
+    verified: false,
+    kind: 'volunteer',
+  });
+  return { approved: v.approved, verified: v.verified, kind: v.kind };
+}
+
+export async function getMe(deps: Deps, p: Principal | undefined) {
+  const who = requireGroup(p, 'volunteer');
+  const v = await deps.repo.getVolunteer(who.userId);
+  if (!v) return { registered: false };
+  return { registered: true, approved: v.approved, verified: v.verified, kind: v.kind, activeTicketId: v.activeTicketId ?? null };
+}
+
+/**
+ * Open tickets near the volunteer. They send only a coarse geohash-5 cell (~4.9 km), never
+ * their exact position; it is used for this query and not stored or logged. Reads only the
+ * 3x3 block of zones around that cell from the sparse open-tickets index.
+ */
+export async function listOpenTickets(deps: Deps, p: Principal | undefined, near: unknown) {
+  const v = await approvedVolunteer(deps, p);
+  if (!isGeohash(near, NEAR_PRECISION)) throw new HttpError(400, 'NEAR_REQUIRED');
+  const me = cellCentre(near);
+  const tickets = await deps.repo.listOpenInCells(zonesAroundCell(near), OPEN);
+  return tickets
+    .filter((t) => !t.safeguarding && !isStale(deps, t).stale && (!t.nightRun || v.verified))
+    .map((t) => ({ t, km: haversineKm(me, t) }))
+    .filter(({ km }) => km <= INBOX_RADIUS_KM)
+    .sort((a, b) => b.t.priority - a.t.priority || a.km - b.km)
+    .slice(0, INBOX_LIMIT)
+    .map(({ t, km }) => ({ ...preview(deps, t, v.volunteerId), distanceKm: Math.round(km) }));
+}
+
+/** Exact location and the blurred photo go ONLY to the assigned team. */
+export async function getVolunteerTicket(deps: Deps, p: Principal | undefined, ticketId: string) {
+  const v = await approvedVolunteer(deps, p);
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t) throw new HttpError(404, 'NOT_FOUND');
+  if (ON_RUN.includes(t.status) && onTeam(t, v.volunteerId)) {
+    return {
+      ...preview(deps, t, v.volunteerId),
+      assignedToMe: true,
+      lat: t.lat,
+      lng: t.lng,
+      landmarks: t.triage?.landmarks ?? [],
+      teamSize: t.team?.length ?? 1,
+      destination: t.supplyHold
+        ? { name: t.supplyHold.name, type: t.supplyHold.type, lat: t.supplyHold.lat, lng: t.supplyHold.lng, quantity: t.supplyHold.quantity }
+        : null,
+      blurredImageUrl: t.blurredImageKey ? await deps.images.presignView(t.blurredImageKey) : null,
+      requiresHandoffCode: t.supplyHold?.type === 'shelter_bed',
+    };
+  }
+  if (OPEN.includes(t.status) && !t.safeguarding && (!t.nightRun || v.verified)) {
+    return { ...preview(deps, t, v.volunteerId), assignedToMe: false };
+  }
+  throw new HttpError(404, 'NOT_FOUND');
+}
+
+/**
+ * Accept. Night rule is enforced here: two verified volunteers, or one verified partner
+ * vehicle. The conditional transition (status + version) guarantees exactly one winner,
+ * and only that winner calls SendTaskSuccess with the stored token.
+ */
+export async function acceptTicket(deps: Deps, p: Principal | undefined, ticketId: string) {
+  const v = await approvedVolunteer(deps, p);
+  if (v.activeTicketId && v.activeTicketId !== ticketId) throw new HttpError(409, 'ALREADY_ON_A_RUN');
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t || !OPEN.includes(t.status)) throw new HttpError(409, 'NOT_ACCEPTING');
+  if (t.safeguarding) throw new HttpError(409, 'NOT_DISPATCHABLE');
+
+  if (isStale(deps, t).stale) {
+    await escalate(deps, ticketId, 'STALE', 'P2', OPEN);
+    throw new HttpError(409, 'STALE');
+  }
+
+  const now = deps.clock.now();
+  const distanceKm = t.supplyHold ? haversineKm(t, t.supplyHold) : 5;
+  const night = t.nightRun === true || isNightRun(now, now + estimateRunMs(distanceKm));
+  const decision = decideAccept({
+    night,
+    current: t.status,
+    firstAcceptorId: t.firstAcceptorId,
+    acceptor: { volunteerId: v.volunteerId, kind: v.kind, verified: v.verified },
+  });
+  if (decision.outcome === 'rejected') throw new HttpError(409, decision.reason);
+
+  if (decision.outcome === 'pending_second_accept') {
+    const updated = await deps.repo.transition({
+      ticketId,
+      from: ['matching'],
+      expectedVersion: t.version,
+      to: 'pending_second_accept',
+      set: { firstAcceptorId: v.volunteerId, nightRun: true },
+      claimVolunteers: [v.volunteerId],
+      event: { ...actor(deps, v.volunteerId), reasonCode: 'FIRST_ACCEPT_NIGHT' },
+      nowMs: now,
+    });
+    if (!updated) throw new HttpError(409, 'CONFLICT');
+    return { status: 'pending_second_accept' as const };
+  }
+
+  const updated = await deps.repo.transition({
+    ticketId,
+    from: [t.status],
+    expectedVersion: t.version,
+    to: 'assigned',
+    set: { team: decision.team, nightRun: night },
+    remove: ['taskToken'],
+    claimVolunteers: [v.volunteerId],
+    event: { ...actor(deps, v.volunteerId), reasonCode: decision.team.length > 1 ? 'SECOND_ACCEPT' : night ? 'PARTNER_VEHICLE_ACCEPT' : 'ACCEPT' },
+    nowMs: now,
+  });
+  if (!updated) throw new HttpError(409, 'CONFLICT');
+
+  await deps.repo.extendHold(ticketId, now + estimateRunMs(distanceKm) + 60 * 60_000);
+  if (t.taskToken) await deps.workflow.sendSuccess(t.taskToken, { assigned: true });
+  return { status: 'assigned' as const };
+}
+
+/** A team can drop out. Holds are released and the ticket goes back to a coordinator (or back to the open list). */
+export async function withdrawFromTicket(deps: Deps, p: Principal | undefined, ticketId: string) {
+  const v = await approvedVolunteer(deps, p);
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t) throw new HttpError(404, 'NOT_FOUND');
+
+  if (t.status === 'pending_second_accept' && t.firstAcceptorId === v.volunteerId) {
+    const updated = await deps.repo.transition({
+      ticketId,
+      from: ['pending_second_accept'],
+      expectedVersion: t.version,
+      to: 'matching',
+      remove: ['firstAcceptorId'],
+      releaseVolunteers: [v.volunteerId],
+      event: { ...actor(deps, v.volunteerId), reasonCode: 'FIRST_ACCEPTOR_WITHDREW' },
+      nowMs: deps.clock.now(),
+    });
+    if (!updated) throw new HttpError(409, 'CONFLICT');
+    return { status: 'matching' };
+  }
+  if (ON_RUN.includes(t.status) && onTeam(t, v.volunteerId)) {
+    await escalate(deps, ticketId, 'TEAM_WITHDREW', 'P2', ON_RUN);
+    return { status: 'released' };
+  }
+  throw new HttpError(409, 'NOT_ON_TEAM');
+}
+
+export async function progressTicket(deps: Deps, p: Principal | undefined, ticketId: string, body: Record<string, unknown>) {
+  const v = await approvedVolunteer(deps, p);
+  const to = body.to;
+  if (to !== 'en_route' && to !== 'awaiting_handoff') throw new HttpError(400, 'INVALID_STATE');
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t || !onTeam(t, v.volunteerId)) throw new HttpError(404, 'NOT_FOUND');
+  const from: TicketState[] = to === 'en_route' ? ['assigned'] : ['assigned', 'en_route'];
+  const updated = await deps.repo.transition({
+    ticketId,
+    from,
+    expectedVersion: t.version,
+    to,
+    event: { ...actor(deps, v.volunteerId), reasonCode: to.toUpperCase() },
+    nowMs: deps.clock.now(),
+  });
+  if (!updated) throw new HttpError(409, 'CONFLICT');
+  return { status: to };
+}
+
+export const dropoffPrefix = (ticketId: string) => `dropoff/${ticketId}/`;
+
+export async function requestDropoffUpload(deps: Deps, p: Principal | undefined, ticketId: string) {
+  const v = await approvedVolunteer(deps, p);
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t || !ON_RUN.includes(t.status) || !onTeam(t, v.volunteerId)) throw new HttpError(404, 'NOT_FOUND');
+  const key = `${dropoffPrefix(ticketId)}${randomUUID()}.jpg`;
+  return { key, upload: await deps.images.presignUpload(key, deps.config.maxUploadBytes) };
+}
+
+/**
+ * Close by the team. A shelter transfer closes as `helped` only with the volunteer's
+ * drop-off photo AND the caretaker's code. "Declined help" and "not found" are valid
+ * final states and need no proof: help is never forced on anyone.
+ */
+export async function closeByVolunteer(deps: Deps, p: Principal | undefined, ticketId: string, body: Record<string, unknown>) {
+  const v = await approvedVolunteer(deps, p);
+  const outcome = body.outcome;
+  if (outcome !== 'helped' && outcome !== 'declined' && outcome !== 'not_found') throw new HttpError(400, 'INVALID_OUTCOME');
+  let t = await deps.repo.getTicket(ticketId);
+  if (!t || !ON_RUN.includes(t.status) || !onTeam(t, v.volunteerId)) throw new HttpError(404, 'NOT_FOUND');
+
+  if (outcome === 'helped') {
+    const photoKey = body.photoKey;
+    if (typeof photoKey !== 'string' || !photoKey.startsWith(dropoffPrefix(ticketId)) || !(await deps.images.exists(photoKey))) {
+      throw new HttpError(400, 'PHOTO_REQUIRED');
+    }
+    if (t.supplyHold?.type === 'shelter_bed') {
+      const code = typeof body.code === 'string' ? body.code : '';
+      const now = deps.clock.now();
+      // Count the attempt FIRST (conditional on version), then judge it.
+      if (!t.handoff) throw new HttpError(400, 'CODE_NOT_ISSUED');
+      const result = checkCode(t.handoff, deps.config.pepper, ticketId, code, now);
+      if (result === 'used' || result === 'locked' || result === 'expired') throw new HttpError(400, `CODE_${result.toUpperCase()}`);
+      const counted = await deps.repo.updateIfVersion(ticketId, t.version, { handoff: { ...t.handoff, attempts: t.handoff.attempts + 1 } }, now);
+      if (!counted) throw new HttpError(409, 'CONFLICT');
+      if (result !== 'ok') throw new HttpError(400, 'CODE_WRONG');
+      t = counted;
+    }
+    const closed = await closeTicket(deps, { ...t, dropoffPhotoKey: photoKey }, 'helped', { ...actor(deps, v.volunteerId), reasonCode: 'HANDOFF_CONFIRMED' }, { consumeSupply: true });
+    if (!closed) throw new HttpError(409, 'CONFLICT');
+    return { status: 'helped' };
+  }
+
+  const closed = await closeTicket(deps, t, outcome, { ...actor(deps, v.volunteerId), reasonCode: outcome.toUpperCase() }, { consumeSupply: false });
+  if (!closed) throw new HttpError(409, 'CONFLICT');
+  return { status: outcome };
+}
+
+// ---- Caretaker (shelter staff) ----
+
+function requireCaretaker(p: Principal | undefined): Principal & { shelterId: string } {
+  const who = requireGroup(p, 'caretaker');
+  if (!who.shelterId) throw new HttpError(403, 'NO_SHELTER');
+  return who as Principal & { shelterId: string };
+}
+
+/** Caretakers see incoming runs for their shelter only, with no location data. */
+export async function caretakerIncoming(deps: Deps, p: Principal | undefined) {
+  const who = requireCaretaker(p);
+  const tickets = await deps.repo.listByStatus(ON_RUN, { holdItemId: who.shelterId });
+  return tickets.map((t) => ({
+      ticketId: t.ticketId,
+      ref: t.ticketId.slice(0, 8),
+      status: t.status,
+      people: t.supplyHold?.quantity ?? 1,
+      codeIssued: !!t.handoff && !t.handoff.used,
+    }));
+}
+
+/** Server-generated, single-use, expiring code, stored hashed. Plaintext returned exactly once. */
+export async function caretakerIssueCode(deps: Deps, p: Principal | undefined, ticketId: string) {
+  const who = requireCaretaker(p);
+  const t = await deps.repo.getTicket(ticketId);
+  if (!t || !ON_RUN.includes(t.status) || t.supplyHold?.itemId !== who.shelterId) throw new HttpError(404, 'NOT_FOUND');
+  if ((t.handoffCodesIssued ?? 0) >= MAX_CODES_PER_TICKET) throw new HttpError(429, 'TOO_MANY_CODES');
+  const now = deps.clock.now();
+  const code = generateCode(deps.config.handoffCodeDigits);
+  const stored = newStoredCode(deps.config.pepper, ticketId, code, now);
+  const updated = await deps.repo.updateIfVersion(ticketId, t.version, { handoff: stored, handoffCodesIssued: (t.handoffCodesIssued ?? 0) + 1 }, now);
+  if (!updated) throw new HttpError(409, 'CONFLICT');
+  return { code, expiresAt: stored.expiresAt };
+}

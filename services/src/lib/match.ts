@@ -1,0 +1,74 @@
+import { haversineKm } from './geo.js';
+
+export type SupplyType = 'shelter_bed' | 'blanket_bundle';
+
+export interface SupplyItem {
+  itemId: string;
+  type: SupplyType;
+  name: string;
+  lat: number;
+  lng: number;
+  available: number;
+  /** Epoch ms when the shelter last confirmed its count. */
+  lastConfirmed: number;
+  /** True for every demo record: all shelters and supplies are fake seed data. */
+  fakeSeed: true;
+  /** Geohash precision-4 zone. Partition key of the Supply `byZone` index; hold items have none. */
+  zone: string;
+  /** False when a shelter or depot is closed for the night. Missing means active. */
+  active?: boolean;
+  /** Epoch ms after which the item must not be dispatched (for perishable stock). */
+  safeUntil?: number;
+}
+
+export const MAX_MATCH_KM = 12;
+/** Supply not confirmed within this window needs a re-confirm before dispatch (flagged, not blocked). */
+export const CONFIRM_FRESH_MS = 6 * 60 * 60_000;
+
+export interface MatchContext {
+  lat: number;
+  lng: number;
+  headcount: number;
+}
+
+/**
+ * Deterministic eligibility. This is the seam where Cedar (Verified Permissions)
+ * will plug in later: same inputs, computed context, boolean out.
+ */
+export function isEligible(item: SupplyItem, ctx: MatchContext & { distanceKm: number; nowMs: number }): boolean {
+  if (item.active === false) return false;
+  if (item.safeUntil !== undefined && item.safeUntil <= ctx.nowMs) return false;
+  if (item.available < 1) return false;
+  if (ctx.distanceKm > MAX_MATCH_KM) return false;
+  if (item.type === 'shelter_bed' && item.available < quantityFor(item.type, ctx.headcount)) return false;
+  return true;
+}
+
+export function quantityFor(type: SupplyType, headcount: number): number {
+  const n = Math.max(1, headcount);
+  return type === 'shelter_bed' ? n : Math.ceil(n / 2); // one blanket bundle serves two people
+}
+
+export interface RankedCandidate {
+  item: SupplyItem;
+  distanceKm: number;
+  quantity: number;
+  needsReconfirm: boolean;
+}
+
+/** Shelter beds first (a bed beats a blanket), then by distance. */
+export function rankSupply(items: SupplyItem[], ctx: MatchContext, nowMs: number): RankedCandidate[] {
+  return items
+    .map((item) => ({ item, distanceKm: haversineKm(ctx, item) }))
+    .filter(({ item, distanceKm }) => isEligible(item, { ...ctx, distanceKm, nowMs }))
+    .map(({ item, distanceKm }) => ({
+      item,
+      distanceKm,
+      quantity: quantityFor(item.type, ctx.headcount),
+      needsReconfirm: nowMs - item.lastConfirmed > CONFIRM_FRESH_MS,
+    }))
+    .sort((a, b) => {
+      if (a.item.type !== b.item.type) return a.item.type === 'shelter_bed' ? -1 : 1;
+      return a.distanceKm - b.distanceKm;
+    });
+}

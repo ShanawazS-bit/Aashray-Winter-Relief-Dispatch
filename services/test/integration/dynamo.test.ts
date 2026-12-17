@@ -1,0 +1,255 @@
+/**
+ * DynamoDB integration: the real DynamoRepo against DynamoDB Local (AWS's official local engine),
+ * with tables created from the CDK template so keys and indexes match what is deployed.
+ * Proves the conditional writes, transactions, sparse indexes and paging work on a real engine,
+ * then runs the whole report → accept → close loop with DynamoDB behind it.
+ *
+ * Skipped unless DynamoDB Local answers at DYNAMODB_ENDPOINT (default http://127.0.0.1:8000).
+ * Start it with `npm run ddb:local` (see scripts/ddb-local.mjs).
+ */
+import { randomBytes, randomUUID } from 'node:crypto';
+import { CreateTableCommand, DeleteTableCommand, DynamoDBClient, ListTablesCommand, type CreateTableCommandInput } from '@aws-sdk/client-dynamodb';
+import { BatchWriteCommand, DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { App } from 'aws-cdk-lib';
+import { Template } from 'aws-cdk-lib/assertions';
+import { Jimp } from 'jimp';
+import ngeohash from 'ngeohash';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { DispatchStack } from '../../../infra/lib/dispatch-stack.js';
+import { DynamoRepo, type Tables } from '../../src/adapters/aws/dynamoRepo.js';
+import { makeMemoryDeps, ManualClock, type MemoryDeps } from '../../src/adapters/memory/deps.js';
+import type { Principal } from '../../src/core/auth.js';
+import type { Repo, Ticket } from '../../src/core/ports.js';
+import { route } from '../../src/core/router.js';
+import { geohash, ZONE_PRECISION } from '../../src/lib/geo.js';
+import { seedSupply, seedVolunteers } from '../../src/seed.js';
+
+const ENDPOINT = process.env.DYNAMODB_ENDPOINT ?? 'http://127.0.0.1:8000';
+const client = new DynamoDBClient({ endpoint: ENDPOINT, region: 'ap-south-1', credentials: { accessKeyId: 'local', secretAccessKey: 'local' }, maxAttempts: 1 });
+const doc = DynamoDBDocumentClient.from(client, { marshallOptions: { removeUndefinedValues: true } });
+
+async function reachable() {
+  try {
+    await client.send(new ListTablesCommand({ Limit: 1 }), { abortSignal: AbortSignal.timeout(1500) });
+    return true;
+  } catch {
+    return false;
+  }
+}
+const available = await reachable();
+
+const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
+const DELHI = { lat: 28.6139, lng: 77.209 };
+const vol = (id: string): Principal => ({ userId: id, groups: ['volunteer'] });
+
+/** Table definitions straight from the CDK stack, keyed by logical name (Tickets, Supply, ...). */
+function tableDefsFromStack(): Record<keyof Tables, Omit<CreateTableCommandInput, 'TableName'>> {
+  const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
+  const stack = new DispatchStack(app, 'DdbTest', {
+    env: { region: 'ap-south-1', account: '111111111111' },
+    bedrockModelId: 'global.amazon.nova-2-lite-v1:0',
+    bedrockFoundationModel: 'amazon.nova-2-lite-v1:0',
+    webOrigins: ['http://localhost:5173'],
+    handoffCodeDigits: 6,
+    acceptWaitMinutes: 15,
+    createGuardrail: false,
+  });
+  const res = (Template.fromStack(stack).toJSON() as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> }).Resources;
+  const out: Record<string, Omit<CreateTableCommandInput, 'TableName'>> = {};
+  for (const [id, r] of Object.entries(res)) {
+    if (r.Type !== 'AWS::DynamoDB::Table') continue;
+    const name = (['Tickets', 'Supply', 'Volunteers', 'Events'] as const).find((n) => id.startsWith(n))!;
+    const p = r.Properties as Pick<CreateTableCommandInput, 'KeySchema' | 'AttributeDefinitions' | 'GlobalSecondaryIndexes'>;
+    out[name.toLowerCase()] = {
+      KeySchema: p.KeySchema,
+      AttributeDefinitions: p.AttributeDefinitions,
+      BillingMode: 'PAY_PER_REQUEST',
+      ...(p.GlobalSecondaryIndexes && {
+        GlobalSecondaryIndexes: p.GlobalSecondaryIndexes.map((g) => ({ IndexName: g.IndexName, KeySchema: g.KeySchema, Projection: g.Projection ?? { ProjectionType: 'ALL' } })),
+      }),
+    };
+  }
+  return out as Record<keyof Tables, Omit<CreateTableCommandInput, 'TableName'>>;
+}
+
+let defs: ReturnType<typeof tableDefsFromStack>;
+let tables: Tables;
+let repo: DynamoRepo;
+let JPEG: Uint8Array;
+
+async function freshTables() {
+  const run = randomBytes(4).toString('hex');
+  tables = { tickets: `Tickets-${run}`, supply: `Supply-${run}`, volunteers: `Volunteers-${run}`, events: `Events-${run}` };
+  for (const k of Object.keys(tables) as (keyof Tables)[]) await client.send(new CreateTableCommand({ TableName: tables[k], ...defs[k] }));
+  repo = new DynamoRepo(tables, client);
+  for (const s of seedSupply(ist(14))) await doc.send(new PutCommand({ TableName: tables.supply, Item: { pk: s.itemId, ...s } }));
+  for (const v of seedVolunteers()) await doc.send(new PutCommand({ TableName: tables.volunteers, Item: v }));
+}
+
+async function dropTables() {
+  for (const t of Object.values(tables ?? {})) await client.send(new DeleteTableCommand({ TableName: t })).catch(() => undefined);
+}
+
+describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
+  beforeAll(async () => {
+    defs = tableDefsFromStack();
+    JPEG = new Uint8Array(await new Jimp({ width: 320, height: 240, color: 0x336699ff }).getBuffer('image/jpeg'));
+  }, 120_000);
+  beforeEach(async () => {
+    await dropTables();
+    await freshTables();
+  });
+  afterAll(dropTables);
+
+  const ticket = (over: Partial<Ticket> = {}): Ticket => {
+    const id = randomUUID();
+    return {
+      ticketId: id,
+      status: 'received',
+      version: 0,
+      ...DELHI,
+      geohash7: geohash(DELHI.lat, DELHI.lng, 7),
+      geohash6: geohash(DELHI.lat, DELHI.lng, 6),
+      openZone: geohash(DELHI.lat, DELHI.lng, ZONE_PRECISION),
+      baseConfidence: 'high',
+      capturedAt: ist(14),
+      lastConfirmedAt: ist(14),
+      createdAt: ist(14),
+      updatedAt: ist(14),
+      reportCount: 1,
+      priority: 0,
+      reporterFlaggedChild: false,
+      safeguarding: false,
+      dispatchAttempt: 0,
+      ...over,
+    };
+  };
+  const ev = (t: Ticket) => ({ ticketId: t.ticketId, timestamp: t.createdAt, actorRole: 'reporter' as const, actorPseudoId: 'reporter', fromState: 'none' as const, toState: 'received' as const, reasonCode: 'R' });
+
+  it('lock items make simultaneous reports in one place create exactly one ticket', async () => {
+    const cells = [geohash(DELHI.lat, DELHI.lng, 7), ...ngeohash.neighbors(geohash(DELHI.lat, DELHI.lng, 7))];
+    const [a, b] = [ticket(), ticket()];
+    const results = await Promise.all([repo.createTicketWithLocks(a, cells, 5000, ev(a)), repo.createTicketWithLocks(b, cells, 5000, ev(b))]);
+    expect(results.map((r) => r.kind).sort()).toEqual(['created', 'locked']);
+    // An expired lock no longer blocks.
+    const c = ticket({ createdAt: ist(14) + 6000 });
+    expect((await repo.createTicketWithLocks(c, cells, 5000, ev(c))).kind).toBe('created');
+  });
+
+  it('the last bed goes to exactly one ticket under a real race', async () => {
+    const results = await Promise.all(Array.from({ length: 5 }, (_, i) => repo.holdSupply('shelter-fake-03', `t${i}`, 2, 9e15)));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    const items = await repo.listSupplyInZones([geohash(28.6507, 77.2334, ZONE_PRECISION)]);
+    expect(items.find((s) => s.itemId === 'shelter-fake-03')!.available).toBe(0);
+    // Release returns the beds exactly once.
+    const winner = `t${results.indexOf(true)}`;
+    expect(await repo.releaseHold(winner)).toBe(true);
+    expect(await repo.releaseHold(winner)).toBe(false);
+    expect((await repo.listSupplyInZones([geohash(28.6507, 77.2334, ZONE_PRECISION)])).find((s) => s.itemId === 'shelter-fake-03')!.available).toBe(2);
+  });
+
+  it('transitions are conditional on status and version, claim volunteers atomically, and append an event', async () => {
+    const t = ticket({ status: 'matching' });
+    await repo.createTicketWithLocks(t, [], 0, ev(t));
+    const args = { ticketId: t.ticketId, from: ['matching' as const], expectedVersion: 0, to: 'assigned' as const, claimVolunteers: ['vol-fake-asha'], event: { actorRole: 'volunteer' as const, actorPseudoId: 'x', reasonCode: 'ACCEPT' }, nowMs: ist(14) };
+    const [first, second] = await Promise.all([repo.transition(args), repo.transition(args)]);
+    expect([first, second].filter(Boolean)).toHaveLength(1);
+    expect((await repo.getVolunteer('vol-fake-asha'))!.activeTicketId).toBe(t.ticketId);
+    expect((await repo.listEvents(t.ticketId)).map((e) => e.reasonCode)).toEqual(['R', 'ACCEPT']);
+
+    // Several changes in the same millisecond, each without a version check, still list in order.
+    for (const [from, to] of [['assigned', 'en_route'], ['en_route', 'awaiting_handoff']] as const) {
+      expect(await repo.transition({ ticketId: t.ticketId, from: [from], to, event: { actorRole: 'volunteer', actorPseudoId: 'x', reasonCode: to }, nowMs: ist(14) })).toBeDefined();
+    }
+    expect((await repo.listEvents(t.ticketId)).map((e) => e.reasonCode)).toEqual(['R', 'ACCEPT', 'en_route', 'awaiting_handoff']);
+
+    // A volunteer already on a run cannot be claimed for another ticket; the whole transaction fails.
+    const u = ticket({ status: 'matching' });
+    await repo.createTicketWithLocks(u, [], 0, ev(u));
+    expect(await repo.transition({ ...args, ticketId: u.ticketId })).toBeUndefined();
+    expect((await repo.getTicket(u.ticketId))!.status).toBe('matching');
+  });
+
+  it('the sparse open-tickets index: geo queries find open tickets, and a closed ticket drops out', async () => {
+    const t = ticket({ status: 'matching' });
+    await repo.createTicketWithLocks(t, [], 0, ev(t));
+    const cell5 = geohash(DELHI.lat, DELHI.lng, 5);
+    expect((await repo.listOpenInCells([cell5], ['matching'])).map((x) => x.ticketId)).toEqual([t.ticketId]);
+    expect((await repo.findOpenTicketsInCells([t.geohash7])).map((x) => x.ticketId)).toEqual([t.ticketId]);
+    expect(await repo.listOpenInCells([geohash(19.076, 72.8777, 5)])).toEqual([]);
+
+    await repo.transition({ ticketId: t.ticketId, from: ['matching'], to: 'declined', event: { actorRole: 'volunteer', actorPseudoId: 'x', reasonCode: 'DECLINED' }, nowMs: ist(15) });
+    expect((await repo.getTicket(t.ticketId))!.openZone).toBeUndefined();
+    expect(await repo.listOpenInCells([cell5])).toEqual([]);
+  });
+
+  it('pages through more than 1 MB: nothing is lost past the first page', async () => {
+    const zone = geohash(DELHI.lat, DELHI.lng, ZONE_PRECISION);
+    const pad = 'x'.repeat(1500);
+    const ids: string[] = [];
+    for (let b = 0; b < 32; b++) {
+      const items = Array.from({ length: 25 }, () => {
+        const t = ticket({ status: 'matching' });
+        ids.push(t.ticketId);
+        return { PutRequest: { Item: { pk: t.ticketId, ...t, openZone: zone, notes: pad } } };
+      });
+      await doc.send(new BatchWriteCommand({ RequestItems: { [tables.tickets]: items } }));
+    }
+    let queries = 0;
+    const counter = 'count-queries';
+    client.middlewareStack.add(
+      (next, ctx) => async (args) => {
+        if (ctx.commandName === 'QueryCommand') queries++;
+        return next(args);
+      },
+      { step: 'initialize', name: counter },
+    );
+    const found = await repo.listOpenInCells([zone], ['matching']);
+    client.middlewareStack.remove(counter);
+    expect(found).toHaveLength(ids.length); // 800 items x ~2 KB is well over one 1 MB page
+    expect(queries).toBeGreaterThan(1); // DynamoDB really split it, and every page was read
+    // A filter that matches nothing still reads every page and returns empty, not a partial answer.
+    expect(await repo.listOpenInCells([zone], ['stale'])).toEqual([]);
+  }, 60_000);
+
+  it('listByStatus is newest first and filters to one shelter on the server', async () => {
+    for (const [i, item] of ['shelter-fake-01', 'shelter-fake-02', 'shelter-fake-01'].entries()) {
+      const t = ticket({ status: 'assigned', createdAt: ist(14) + i, supplyHold: { itemId: item, type: 'shelter_bed', name: 'x', quantity: 1, lat: 0, lng: 0, needsReconfirm: false } });
+      await repo.createTicketWithLocks(t, [], 0, ev(t));
+    }
+    const mine = await repo.listByStatus(['assigned'], { holdItemId: 'shelter-fake-01' });
+    expect(mine).toHaveLength(2);
+    expect(mine[0]!.createdAt).toBeGreaterThan(mine[1]!.createdAt);
+  });
+
+  it('runs the whole loop with DynamoDB behind the use cases', async () => {
+    const clock = new ManualClock(ist(14));
+    const deps: MemoryDeps = makeMemoryDeps({ clock, seed: false });
+    (deps as unknown as { repo: Repo }).repo = repo;
+    const call = (method: string, path: string, body: Record<string, unknown> = {}, principal?: Principal) => route(deps, { method, path, body, principal, headers: {} });
+
+    const reportId = randomUUID();
+    const statusToken = randomBytes(32).toString('base64url');
+    await call('POST', '/reports/upload', { reportId });
+    await deps.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
+    expect((await call('POST', '/reports', { reportId, statusToken, ...DELHI, capturedAt: clock.now() })).status).toBe(200);
+    await deps.workflow.lastRun;
+    const status = async () => ((await route(deps, { method: 'GET', path: `/reports/${reportId}/status`, body: {}, headers: { 'x-status-token': statusToken } })).body as { state: string }).state;
+
+    expect(await status()).toBe('Received');
+    expect((await call('POST', `/volunteer/tickets/${reportId}/accept`, {}, vol('vol-fake-asha'))).body).toMatchObject({ status: 'assigned' });
+    expect(await status()).toBe('Assigned');
+    expect((await call('POST', `/volunteer/tickets/${reportId}/close`, { outcome: 'declined' }, vol('vol-fake-asha'))).body).toEqual({ status: 'declined' });
+    expect(await status()).toBe('Resolved');
+
+    const t = (await repo.getTicket(reportId))!;
+    expect(t.openZone).toBeUndefined();
+    expect(t.taskToken).toBeUndefined();
+    expect((await repo.getVolunteer('vol-fake-asha'))!.activeTicketId).toBeUndefined();
+    expect((await repo.listEvents(reportId)).map((e) => e.toState)).toEqual(expect.arrayContaining(['received', 'assigned', 'declined']));
+  }, 60_000);
+});
+
+describe.runIf(!available)('DynamoDB Local not running', () => {
+  it.skip(`start it with "npm run ddb:local" to run the DynamoDB integration tests (${ENDPOINT})`, () => {});
+});
