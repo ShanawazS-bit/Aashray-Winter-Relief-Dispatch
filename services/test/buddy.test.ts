@@ -8,7 +8,7 @@ import { BUDDY_INVITE_TTL_MS, MAX_BUDDY_JOIN_FAILS } from '../src/core/volunteer
 import { decideAccept } from '../src/lib/nightRule.js';
 
 const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
-const DELHI = { lat: 28.6139, lng: 77.209 };
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
 const vol = (id: string): Principal => ({ userId: id, groups: ['volunteer'] });
 const COORD: Principal = { userId: 'coord-1', groups: ['coordinator'] };
 
@@ -30,7 +30,7 @@ async function report() {
   const reportId = randomUUID();
   await call('POST', '/reports/upload', { reportId });
   await d.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
-  await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...DELHI, capturedAt: clock.now() });
+  await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now() });
   await d.workflow.lastRun;
   return reportId;
 }

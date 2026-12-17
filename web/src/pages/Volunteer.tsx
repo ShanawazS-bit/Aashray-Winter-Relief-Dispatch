@@ -184,7 +184,7 @@ export default function Volunteer() {
             <div className="warn">
               <p>{loc.error}</p>
               <button className="secondary" onClick={loc.locate}>Try again</button>
-              {AUTH_MODE === 'dev' && <button className="secondary" onClick={() => loc.setNear(DEMO_NEAR)}>Use demo area (central Delhi)</button>}
+              {AUTH_MODE === 'dev' && <button className="secondary" onClick={() => loc.setNear(DEMO_NEAR)}>Use demo area (central Ranchi)</button>}
             </div>
           )}
           {!near && !loc.error && <p className="hint">Finding your area…</p>}

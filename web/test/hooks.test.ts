@@ -6,12 +6,12 @@ import { startPolling } from '../src/lib/usePoll';
 
 describe('locateOnce (volunteer location)', () => {
   it('reports only the ~5 km cell, never the exact position', () => {
-    const geo = { getCurrentPosition: vi.fn((ok: PositionCallback) => ok({ coords: { latitude: 28.61391, longitude: 77.20901 } } as GeolocationPosition)) };
+    const geo = { getCurrentPosition: vi.fn((ok: PositionCallback) => ok({ coords: { latitude: 23.34411, longitude: 85.30961 } } as GeolocationPosition)) };
     const onCell = vi.fn();
     locateOnce(geo, onCell, vi.fn());
-    expect(onCell).toHaveBeenCalledWith(ngeohash.encode(28.61391, 77.20901, 5));
+    expect(onCell).toHaveBeenCalledWith(ngeohash.encode(23.34411, 85.30961, 5));
     expect(onCell.mock.calls[0]![0]).toHaveLength(5);
-    expect(JSON.stringify(onCell.mock.calls)).not.toContain('28.61');
+    expect(JSON.stringify(onCell.mock.calls)).not.toContain('23.344');
   });
 
   it('asks for a coarse, cached fix (no GPS lock needed)', () => {

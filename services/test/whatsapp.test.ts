@@ -11,7 +11,7 @@ const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
 const CITIZEN = '+919811100001'; // [FAKE] numbers
 const DONOR_PHONE = '+919811100002';
 const DONOR: Principal = { userId: 'donor-fake-1', groups: ['donor'] };
-const SPOT = { lat: 28.6448, lng: 77.2167 };
+const SPOT = { lat: 23.3750, lng: 85.3173 };
 
 let JPEG: Uint8Array;
 let d: MemoryDeps;
@@ -49,8 +49,8 @@ describe('WhatsApp event parsing', () => {
         { from: '919811100001', id: 'wamid.1', type: 'text', text: { body: 'hello <b>' } },
         { from: '919811100001', id: 'wamid.2', type: 'image', image: { id: '530339869524171', mime_type: 'image/jpeg' } },
         { from: '919811100001', id: 'wamid.3', type: 'audio', audio: { id: '123abc', voice: true } },
-        { from: '919811100001', id: 'wamid.4', type: 'location', location: { latitude: 28.6, longitude: 77.2, name: 'ISBT' } },
-        { from: '919811100001', id: 'wamid.5', type: 'location', location: { latitude: 200, longitude: 77.2 } },
+        { from: '919811100001', id: 'wamid.4', type: 'location', location: { latitude: 23.3302, longitude: 85.3006, name: 'Khadgarha bus stand' } },
+        { from: '919811100001', id: 'wamid.5', type: 'location', location: { latitude: 200, longitude: 85.3006 } },
         { from: 'not-a-number', id: 'wamid.6', type: 'text', text: { body: 'x' } },
         { from: '919811100001', id: 'wamid.7', type: 'image', image: { id: '../../etc' } },
       ]),
@@ -59,7 +59,7 @@ describe('WhatsApp event parsing', () => {
       { id: 'wamid.1', from: '+919811100001', kind: 'text', text: 'hello b' },
       { id: 'wamid.2', from: '+919811100001', kind: 'image', mediaId: '530339869524171' },
       { id: 'wamid.3', from: '+919811100001', kind: 'audio', mediaId: '123abc' },
-      { id: 'wamid.4', from: '+919811100001', kind: 'location', lat: 28.6, lng: 77.2, pinName: 'ISBT' },
+      { id: 'wamid.4', from: '+919811100001', kind: 'location', lat: 23.3302, lng: 85.3006, pinName: 'Khadgarha bus stand' },
       { id: 'wamid.5', from: '+919811100001', kind: 'other' },
       { id: 'wamid.7', from: '+919811100001', kind: 'other' },
     ]);
@@ -137,7 +137,7 @@ describe('donor listings over WhatsApp', () => {
   async function pastListing() {
     const listingId = randomUUID();
     await d.images.put(`raw/${listingId}.jpg`, JPEG, 'image/jpeg');
-    const body = { listingId, packaging: 'INDIVIDUAL_PACKS', portions: 5, cookedAt: clock.now() - 10 * 60_000, temperatureC: 65, pickupName: '[FAKE] Karol Bagh kitchen', lat: 28.6519, lng: 77.1909 };
+    const body = { listingId, packaging: 'INDIVIDUAL_PACKS', portions: 5, cookedAt: clock.now() - 10 * 60_000, temperatureC: 65, pickupName: '[FAKE] Ratu Road kitchen', lat: 23.3821, lng: 85.2915 };
     expect((await call('POST', '/donor/listings', body, DONOR)).status).toBe(200);
     await d.workflow.lastRun;
     return listingId;
@@ -154,17 +154,17 @@ describe('donor listings over WhatsApp', () => {
   it('voice note + tray photo + temperature becomes a food run at the saved pickup', async () => {
     await registerPhone();
     const past = await pastListing();
-    d.transcriber.text = 'chaalis packet khana, dedh baje bana, Karol Bagh kitchen';
+    d.transcriber.text = 'chaalis packet khana, dedh baje bana, Ratu Road kitchen';
     d.listingModel.output = heard();
     const r1 = await send(DONOR_PHONE, voice());
     expect(r1[0]).toBe(TEXT.donorGreeting);
-    expect(r1[1]).toContain('We heard: 40 packed meals, cooked 13:30, pickup "[FAKE] Karol Bagh kitchen"');
-    expect(d.listingModel.lastPickups).toEqual(['[FAKE] Karol Bagh kitchen']);
+    expect(r1[1]).toContain('We heard: 40 packed meals, cooked 13:30, pickup "[FAKE] Ratu Road kitchen"');
+    expect(d.listingModel.lastPickups).toEqual(['[FAKE] Ratu Road kitchen']);
     expect([...d.images.objects.keys()].some((k) => k.startsWith('voice/'))).toBe(false); // recording deleted
     expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.needTemperature]);
     expect(await send(DONOR_PHONE, text('68 C'))).toEqual([TEXT.listed]);
     const run = ticketsNow().find((t) => t.ticketId !== past && t.donorId === 'donor-fake-1');
-    expect(run).toMatchObject({ lat: 28.6519, lng: 77.1909, food: { packaging: 'INDIVIDUAL_PACKS', portions: 40, temperatureC: 68, pickupName: '[FAKE] Karol Bagh kitchen' } });
+    expect(run).toMatchObject({ lat: 23.3821, lng: 85.2915, food: { packaging: 'INDIVIDUAL_PACKS', portions: 40, temperatureC: 68, pickupName: '[FAKE] Ratu Road kitchen' } });
     expect(run!.status).not.toBe('received');
     expect(await send(DONOR_PHONE, text('status'))).toEqual([expect.stringMatching(/^Your last listing: (Received|Assigned|Resolved)\.$/)]);
   });

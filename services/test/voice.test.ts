@@ -23,6 +23,6 @@ describe('voice note listing rules', () => {
     expect(validateVoiceExtraction(ok.replace('40', 'null'), 1, NOW)).toEqual({ ok: false, reason: 'VOICE_UNCLEAR' });
     expect(validateVoiceExtraction('{"portions":40,"extra":1}', 1, NOW)).toEqual({ ok: false, reason: 'VOICE_UNCLEAR' });
     expect(validateVoiceExtraction('not json', 1, NOW)).toEqual({ ok: false, reason: 'VOICE_UNCLEAR' });
-    if (r.ok) expect(heardText(r.value, 'Karol Bagh kitchen')).toContain('cooked 19:30');
+    if (r.ok) expect(heardText(r.value, 'Ratu Road kitchen')).toContain('cooked 19:30');
   });
 });

@@ -70,6 +70,7 @@ Gotchas
 * Amazon Connect cannot order Indian phone numbers. Use WhatsApp for voice intake.
 * DynamoDB conditions cannot compare two comparisons (`(a = :x) = (:k = :x)` is a ValidationException). Branch in code; cover every new condition in the DynamoDB Local test.
 * Escalating a safeguarding ticket is always P0, decided inside `escalate()`, never by the caller.
+* Seed supply is written only on stack create. A changed seed on a live stack needs a one-off rewrite of the Supply rows (same item ids overwrite; it resets [FAKE] stock).
 * `cdk deploy` alone leaves Amplify's placeholder page. Build web/ against the outputs and upload it (the web step of scripts/cloudshell-deploy.sh).
 * Never paste a Meta access token into chat, code or CDK context. It goes only into the Secrets Manager secret, typed by a person.
 * Cloud API webhook: check X-Hub-Signature-256 on the raw body before parsing. Send the token only to Meta hosts.

@@ -9,7 +9,7 @@ import { ROUTES, route } from '../src/core/router.js';
 
 const ist = (h: number, m = 0) => Date.UTC(2026, 11, 17, h, m) - (5 * 60 + 30) * 60_000;
 const MIN = 60_000;
-const DELHI = { lat: 28.6139, lng: 77.209 };
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
 
 let JPEG: Uint8Array;
 beforeAll(async () => {
@@ -28,7 +28,7 @@ function call(method: string, path: string, body: Record<string, unknown> = {}, 
   return route(d, { method, path: p!, body, principal, headers, query: Object.fromEntries(new URLSearchParams(qs ?? '')) });
 }
 /** A volunteer's coarse cell (geohash-5) next to the reports. */
-const NEAR = ngeohash.encode(DELHI.lat, DELHI.lng, 5);
+const NEAR = ngeohash.encode(RANCHI.lat, RANCHI.lng, 5);
 
 async function report(opts: { lat?: number; lng?: number; childConcern?: boolean; capturedAt?: number } = {}) {
   const reportId = randomUUID();
@@ -38,8 +38,8 @@ async function report(opts: { lat?: number; lng?: number; childConcern?: boolean
   const res = await call('POST', '/reports', {
     reportId,
     statusToken,
-    lat: opts.lat ?? DELHI.lat,
-    lng: opts.lng ?? DELHI.lng,
+    lat: opts.lat ?? RANCHI.lat,
+    lng: opts.lng ?? RANCHI.lng,
     capturedAt: opts.capturedAt ?? clock.now(),
     childConcern: opts.childConcern ?? false,
   });
@@ -101,7 +101,7 @@ describe('happy path (day): report, blur, triage, match, accept, OTP close', () 
     expect(closed.blurredImageKey).toBeUndefined();
     expect(await d.images.exists(`blurred/${r.reportId}.jpg`)).toBe(false);
     expect(await d.images.exists(photoKey)).toBe(false);
-    expect(closed.lat).not.toBe(DELHI.lat); // truncated to geohash-6 centre
+    expect(closed.lat).not.toBe(RANCHI.lat); // truncated to geohash-6 centre
     expect((await d.repo.getVolunteer('vol-fake-asha'))?.activeTicketId).toBeUndefined();
 
     // Every status change appended to Events, and events hold no coordinates.
@@ -213,7 +213,7 @@ describe('volunteer access', () => {
 
     await call('POST', `/volunteer/tickets/${r.reportId}/accept`, {}, vol('vol-fake-asha'));
     const mine = (await call('GET', `/volunteer/tickets/${r.reportId}`, {}, vol('vol-fake-asha'))).body as Record<string, unknown>;
-    expect(mine.lat).toBe(DELHI.lat);
+    expect(mine.lat).toBe(RANCHI.lat);
     expect(mine.blurredImageUrl).toContain('blurred');
     expect(await call('GET', `/volunteer/tickets/${r.reportId}`, {}, vol('vol-fake-ravi'))).toMatchObject({ status: 404 });
   });
@@ -226,7 +226,7 @@ describe('volunteer access', () => {
 
   it('only one accept wins a race and a volunteer cannot hold two tickets', async () => {
     const r1 = await report();
-    const r2 = await report({ lat: 28.65, lng: 77.23 });
+    const r2 = await report({ lat: 23.3802, lng: 85.3306 });
     const [a, b] = await Promise.all([
       call('POST', `/volunteer/tickets/${r1.reportId}/accept`, {}, vol('vol-fake-asha')),
       call('POST', `/volunteer/tickets/${r1.reportId}/accept`, {}, vol('vol-fake-ravi')),
@@ -263,7 +263,7 @@ describe('safeguarding', () => {
 
   it('a duplicate report flagging a child marks the open ticket for safeguarding', async () => {
     const r = await report();
-    await report({ lat: DELHI.lat + 0.0003, childConcern: true });
+    await report({ lat: RANCHI.lat + 0.0003, childConcern: true });
     expect((await d.repo.getTicket(r.reportId))?.safeguarding).toBe(true);
     expect(await call('POST', `/volunteer/tickets/${r.reportId}/accept`, {}, vol('vol-fake-asha'))).toMatchObject({ body: { error: 'NOT_DISPATCHABLE' } });
   });
@@ -283,7 +283,7 @@ describe('failure paths go to a coordinator', () => {
 
   it('a report whose photo never arrived goes to a coordinator with GPS only', async () => {
     const reportId = randomUUID();
-    const res = await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), lat: DELHI.lat, lng: DELHI.lng });
+    const res = await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), lat: RANCHI.lat, lng: RANCHI.lng });
     expect(res.status).toBe(200);
     await d.workflow.lastRun;
     expect(await d.repo.getTicket(reportId)).toMatchObject({ status: 'escalated', escalationReason: 'BLUR_FAILED' });
@@ -294,6 +294,12 @@ describe('failure paths go to a coordinator', () => {
     d.detector.people = [];
     const r = await report();
     expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'NO_PERSON_DETECTED' });
+  });
+
+  it('Jharkhand: a report in Jamshedpur is matched to Jamshedpur supply, never Ranchi', async () => {
+    const r = await report({ lat: 22.8, lng: 86.2 });
+    const t = await d.repo.getTicket(r.reportId);
+    expect(t?.supplyHold?.itemId, JSON.stringify(t?.status)).toMatch(/-jsr$/);
   });
 
   it('a child concern with no person in the photo still goes to the P0 queue (found live)', async () => {
@@ -338,7 +344,7 @@ describe('dedupe', () => {
   it('a second report ~50 m away merges silently and boosts priority', async () => {
     const r1 = await report();
     const p1 = (await d.repo.getTicket(r1.reportId))!.priority;
-    const r2 = await report({ lat: DELHI.lat + 0.0004 });
+    const r2 = await report({ lat: RANCHI.lat + 0.0004 });
     expect(r2.res.status).toBe(200);
     expect(await d.repo.getTicket(r2.reportId)).toBeUndefined();
     const t = (await d.repo.getTicket(r1.reportId))!;
@@ -353,7 +359,7 @@ describe('dedupe', () => {
     for (const id of ids) await d.images.put(`raw/${id}.jpg`, JPEG, 'image/jpeg');
     const results = await Promise.all(
       ids.map((reportId) =>
-        call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), lat: DELHI.lat, lng: DELHI.lng }),
+        call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), lat: RANCHI.lat, lng: RANCHI.lng }),
       ),
     );
     expect(results.every((r) => r.status === 200)).toBe(true);
@@ -363,7 +369,7 @@ describe('dedupe', () => {
 
   it('submit is idempotent per reportId', async () => {
     const r = await report();
-    const again = await call('POST', '/reports', { reportId: r.reportId, statusToken: r.statusToken, lat: DELHI.lat, lng: DELHI.lng });
+    const again = await call('POST', '/reports', { reportId: r.reportId, statusToken: r.statusToken, lat: RANCHI.lat, lng: RANCHI.lng });
     expect(again.status).toBe(200);
     expect(d.repo.tickets.size).toBe(1);
     const hijack = await call('POST', '/reports', { reportId: r.reportId, statusToken: randomBytes(32).toString('base64url'), lat: 1, lng: 1 });
@@ -388,7 +394,7 @@ describe('freshness', () => {
   it('a confirmation resets the clock', async () => {
     const r = await report();
     clock.advance(20 * MIN);
-    await report({ lat: DELHI.lat + 0.0002 });
+    await report({ lat: RANCHI.lat + 0.0002 });
     clock.advance(15 * MIN);
     expect((await call('POST', `/volunteer/tickets/${r.reportId}/accept`, {}, vol('vol-fake-asha'))).body).toEqual({ status: 'assigned' });
   });

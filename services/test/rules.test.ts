@@ -118,16 +118,16 @@ describe('freshness decay', () => {
 
 describe('dedupe cells', () => {
   it('queries the cell and its 8 neighbours at precision 7', () => {
-    const cells = dedupeCells(28.6139, 77.209);
+    const cells = dedupeCells(23.3441, 85.3096);
     expect(cells).toHaveLength(9);
     expect(new Set(cells).size).toBe(9);
     expect(cells.every((c) => c.length === 7)).toBe(true);
-    expect(cells[0]).toBe(geohash(28.6139, 77.209));
+    expect(cells[0]).toBe(geohash(23.3441, 85.3096));
   });
 
   it('a point ~100 m away in the next cell is still covered', () => {
-    const a = dedupeCells(28.6139, 77.209);
-    const b = geohash(28.6139, 77.2101);
+    const a = dedupeCells(23.3441, 85.3096);
+    const b = geohash(23.3441, 85.3107);
     expect(a).toContain(b);
   });
 });
@@ -199,19 +199,19 @@ describe('matching', () => {
     itemId: 'x',
     type: 'shelter_bed',
     name: 'x',
-    lat: 28.61,
-    lng: 77.2,
+    lat: 23.3402,
+    lng: 85.3006,
     available: 5,
     lastConfirmed: 0,
     fakeSeed: true,
-    zone: 'ttnf',
+    zone: 'tuhs',
     ...p,
   });
 
   it('skips supply that is closed for the night or past its safe-until time', () => {
     const ranked = rankSupply(
       [item({ itemId: 'closed', active: false }), item({ itemId: 'expired', safeUntil: 100 }), item({ itemId: 'ok', safeUntil: 101 })],
-      { lat: 28.61, lng: 77.2, headcount: 1 },
+      { lat: 23.3402, lng: 85.3006, headcount: 1 },
       100,
     );
     expect(ranked.map((r) => r.item.itemId)).toEqual(['ok']);
@@ -222,18 +222,18 @@ describe('matching', () => {
       [
         item({ itemId: 'far', lat: 29.5 }),
         item({ itemId: 'empty', available: 0 }),
-        item({ itemId: 'blanket', type: 'blanket_bundle', lat: 28.6101 }),
-        item({ itemId: 'bed-near', lat: 28.611 }),
-        item({ itemId: 'bed-mid', lat: 28.65 }),
+        item({ itemId: 'blanket', type: 'blanket_bundle', lat: 23.3403 }),
+        item({ itemId: 'bed-near', lat: 23.3412 }),
+        item({ itemId: 'bed-mid', lat: 23.3802 }),
       ],
-      { lat: 28.61, lng: 77.2, headcount: 1 },
+      { lat: 23.3402, lng: 85.3006, headcount: 1 },
       0,
     );
     expect(ranked.map((r) => r.item.itemId)).toEqual(['bed-near', 'bed-mid', 'blanket']);
   });
 
   it('skips a shelter without enough beds for the whole group', () => {
-    const ranked = rankSupply([item({ itemId: 'small', available: 1 })], { lat: 28.61, lng: 77.2, headcount: 3 }, 0);
+    const ranked = rankSupply([item({ itemId: 'small', available: 1 })], { lat: 23.3402, lng: 85.3006, headcount: 3 }, 0);
     expect(ranked).toHaveLength(0);
   });
 });

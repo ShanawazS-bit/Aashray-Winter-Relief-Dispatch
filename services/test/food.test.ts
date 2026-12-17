@@ -8,7 +8,7 @@ import { canCarry, DEFAULT_FOOD_LIMITS, mealPointId, validateListing } from '../
 import { isEligible, rankSupply, type SupplyItem } from '../src/lib/match.js';
 
 const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
-const KAROL_BAGH = { lat: 28.6519, lng: 77.1909 };
+const KAROL_BAGH = { lat: 23.3821, lng: 85.2915 };
 const DONOR: Principal = { userId: 'donor-fake-1', groups: ['donor'] };
 const COORD: Principal = { userId: 'coord-1', groups: ['coordinator'] };
 const vol = (id: string): Principal => ({ userId: id, groups: ['volunteer'] });
@@ -33,7 +33,7 @@ const listingBody = (over: Record<string, unknown> = {}) => ({
   portions: 30,
   cookedAt: clock.now() - 60 * 60_000,
   temperatureC: 68,
-  pickupName: '[FAKE] Karol Bagh caterer, back door',
+  pickupName: '[FAKE] Ratu Road caterer, back door',
   ...KAROL_BAGH,
   ...over,
 });
@@ -72,13 +72,13 @@ describe('listing rules (pure)', () => {
     expect(canCarry('BULK_VESSELS', undefined)).toBe(false);
   });
   it('a report never gets a meal point, and a food run gets nothing else', () => {
-    const base = { itemId: 'x', name: '[FAKE] x', lat: 28.6, lng: 77.2, available: 50, lastConfirmed: now, fakeSeed: true as const, zone: 'ttnf' };
+    const base = { itemId: 'x', name: '[FAKE] x', lat: 23.3302, lng: 85.3006, available: 50, lastConfirmed: now, fakeSeed: true as const, zone: 'tuhs' };
     const meal: SupplyItem = { ...base, type: 'meal_point', servesBulk: true };
     const bed: SupplyItem = { ...base, type: 'shelter_bed' };
     const food = { packaging: 'BULK_VESSELS' as const, portions: 10, cookedAt: now, maxMinutesSinceCooked: 240 };
-    expect(isEligible(meal, { lat: 28.6, lng: 77.2, headcount: 1, distanceKm: 1, nowMs: now })).toBe(false);
-    expect(isEligible(bed, { lat: 28.6, lng: 77.2, headcount: 10, distanceKm: 1, nowMs: now, food })).toBe(false);
-    expect(rankSupply([meal, bed], { lat: 28.6, lng: 77.2, headcount: 10, food }, now).map((c) => c.item.type)).toEqual(['meal_point']);
+    expect(isEligible(meal, { lat: 23.3302, lng: 85.3006, headcount: 1, distanceKm: 1, nowMs: now })).toBe(false);
+    expect(isEligible(bed, { lat: 23.3302, lng: 85.3006, headcount: 10, distanceKm: 1, nowMs: now, food })).toBe(false);
+    expect(rankSupply([meal, bed], { lat: 23.3302, lng: 85.3006, headcount: 10, food }, now).map((c) => c.item.type)).toEqual(['meal_point']);
   });
 });
 
@@ -207,7 +207,7 @@ describe('food safety over time', () => {
   it('food that passes its limit while waiting is not offered or accepted', async () => {
     const { listingId } = await list({ packaging: 'INDIVIDUAL_PACKS', cookedAt: clock.now() - 230 * 60_000 });
     clock.advance(11 * 60_000);
-    const inbox = (await route(d, { method: 'GET', path: '/volunteer/tickets', query: { near: 'ttnfv' }, body: {}, principal: vol('vol-fake-asha'), headers: {} })).body as { ticketId: string }[];
+    const inbox = (await route(d, { method: 'GET', path: '/volunteer/tickets', query: { near: 'tuhsv' }, body: {}, principal: vol('vol-fake-asha'), headers: {} })).body as { ticketId: string }[];
     expect(inbox.map((t) => t.ticketId)).not.toContain(listingId);
     expect((await call('POST', `/volunteer/tickets/${listingId}/accept`, {}, vol('vol-fake-asha'))).status).toBe(409);
   });

@@ -37,7 +37,7 @@ const { ApiError } = await import('../src/lib/api');
 
 const ls = new Map<string, string>();
 const nav = { onLine: true };
-const sample = (id = 'r1') => ({ reportId: id, photo: new Blob(['x']), lat: 28.6, lng: 77.2, capturedAt: 5, childConcern: true });
+const sample = (id = 'r1') => ({ reportId: id, photo: new Blob(['x']), lat: 23.3302, lng: 85.3006, capturedAt: 5, childConcern: true });
 
 beforeEach(() => {
   db.clear();
@@ -57,7 +57,7 @@ describe('offline report queue', () => {
   it('online: uploads the photo, submits the report and clears the queue', async () => {
     await R.queueReport(sample());
     expect(calls.map((c) => c.path)).toEqual(['/reports/upload', '/reports']);
-    expect(calls[1]!.body).toMatchObject({ reportId: 'r1', lat: 28.6, lng: 77.2, capturedAt: 5, childConcern: true });
+    expect(calls[1]!.body).toMatchObject({ reportId: 'r1', lat: 23.3302, lng: 85.3006, capturedAt: 5, childConcern: true });
     expect(typeof calls[1]!.body!.statusToken).toBe('string');
     expect(await R.isPending('r1')).toBe(false);
   });

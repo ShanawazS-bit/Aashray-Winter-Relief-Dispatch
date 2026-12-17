@@ -26,8 +26,8 @@ const o = live ? (JSON.parse(readFileSync(OUT, 'utf8')) as Record<string, Record
 const API = (o.ApiUrl ?? '').replace(/\/$/, '');
 // Near the [FAKE] seeded shelters (further out, matching finds no supply). Runs close what they open,
 // so dedupe never merges a report into an earlier run's ticket.
-const DELHI = { lat: 28.6139 + Math.random() * 0.01, lng: 77.209 + Math.random() * 0.01 };
-const NEAR = ngeohash.encode(DELHI.lat, DELHI.lng, 5);
+const RANCHI = { lat: 23.3441 + Math.random() * 0.01, lng: 85.3096 + Math.random() * 0.01 };
+const NEAR = ngeohash.encode(RANCHI.lat, RANCHI.lng, 5);
 const RUN = randomBytes(3).toString('hex');
 
 const idp = new CognitoIdentityProviderClient({});
@@ -99,7 +99,7 @@ async function until<T>(what: string, f: () => Promise<T | undefined>, ms = 120_
   }
 }
 
-async function report(at = DELHI) {
+async function report(at = RANCHI) {
   const reportId = randomUUID();
   const statusToken = randomBytes(32).toString('base64url');
   const up = await http('POST', '/reports/upload', { body: { reportId } });
@@ -223,13 +223,13 @@ describe.skipIf(!live)('live system', () => {
     expect((await http('GET', `/volunteer/tickets/${randomUUID()}/accept`, { auth: t })).status).not.toBe(200);
     const c = await token(coord);
     expect((await http('GET', '/coordinator/tickets', { auth: c })).body).toEqual({ error: 'BBOX_REQUIRED' });
-    const map = await http('GET', `/coordinator/tickets?bbox=28.40,76.84,28.88,77.35`, { auth: c });
+    const map = await http('GET', `/coordinator/tickets?bbox=23.130,84.940,23.610,85.450`, { auth: c });
     expect(map.status).toBe(200);
     expect(JSON.stringify(map.body)).not.toMatch(/taskToken|rawImageKey|"handoff"/);
   }, 60_000);
 
   it('AT-08 a child concern goes to a coordinator with helplines, never to volunteers, and cannot be requeued', async () => {
-    const spot = { lat: DELHI.lat + 0.01, lng: DELHI.lng + 0.01 };
+    const spot = { lat: RANCHI.lat + 0.01, lng: RANCHI.lng + 0.01 };
     const reportId = randomUUID();
     const statusToken = randomBytes(32).toString('base64url');
     const up = (await http('POST', '/reports/upload', { body: { reportId } })).body as unknown as { upload: { url: string; fields: Record<string, string> } };
@@ -254,7 +254,7 @@ describe.skipIf(!live)('live system', () => {
   }, 180_000);
 
   it('AT-09 "declined help" is a valid final state, and the reporter sees only Resolved', async () => {
-    const x = await report({ lat: DELHI.lat - 0.01, lng: DELHI.lng - 0.01 });
+    const x = await report({ lat: RANCHI.lat - 0.01, lng: RANCHI.lng - 0.01 });
     const c = await token(coord);
     await until('ticket processed', async () => {
       const t = (await http('GET', `/coordinator/tickets/${x.ticketId}`, { auth: c })).body as unknown as { status?: string };

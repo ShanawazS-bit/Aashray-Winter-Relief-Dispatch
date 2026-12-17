@@ -138,7 +138,7 @@ function ListingForm({ onDone }: { onDone: () => Promise<unknown> }) {
       </label>
       <p>
         {where ? 'Pickup location set.' : <button type="button" className="secondary" onClick={locate}>Use my location for pickup</button>}{' '}
-        {AUTH_MODE === 'dev' && !where && <button type="button" className="secondary" onClick={() => setWhere({ lat: 28.6519, lng: 77.1909 })}>Demo pickup (Karol Bagh)</button>}
+        {AUTH_MODE === 'dev' && !where && <button type="button" className="secondary" onClick={() => setWhere({ lat: 23.3821, lng: 85.2915 })}>Demo pickup (Ratu Road)</button>}
       </p>
       <p className="hint">Faces in the photo are blurred before anyone sees it. The volunteer checks the food again at pickup.</p>
       {msg && <p className="warn">{msg}</p>}

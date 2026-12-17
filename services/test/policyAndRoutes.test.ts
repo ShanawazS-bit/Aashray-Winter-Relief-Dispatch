@@ -14,12 +14,12 @@ const item = (over: Partial<SupplyItem> = {}): SupplyItem => ({
   itemId: 'shelter-fake-01',
   type: 'shelter_bed',
   name: '[FAKE] Shelter',
-  lat: 28.62,
-  lng: 77.21,
+  lat: 23.3502,
+  lng: 85.3106,
   available: 4,
   lastConfirmed: NOW - 60_000,
   fakeSeed: true,
-  zone: 'ttnf',
+  zone: 'tuhs',
   ...over,
 });
 const ticket = (over: Partial<PolicyTicket> = {}): PolicyTicket => ({ ticketId: 't-1', headcount: 2, safeguarding: false, nightRun: false, ...over });
@@ -120,7 +120,7 @@ describe('Cedar policies (services/policies)', () => {
   it('pass computed values (metres, minutes left, hours since confirmed), never coordinates', () => {
     const r = allocateRequest(ticket(), cand(item({ safeUntil: NOW + 90 * 60_000, lastConfirmed: NOW - 7 * 3_600_000 }), 3.2567), NOW);
     expect(r.context).toEqual({ distanceMeters: 3257, quantityNeeded: 2, secondsUntilUnsafe: 5400, hoursSinceConfirmed: 7, minutesSinceCooked: 0, maxFoodMinutes: 1e9 });
-    expect(JSON.stringify(r)).not.toContain('28.62');
+    expect(JSON.stringify(r)).not.toContain('23.3502');
   });
 });
 
@@ -163,10 +163,10 @@ describe('Verified Permissions adapter', () => {
 });
 
 describe('ranking by travel time', () => {
-  const origin = { lat: 28.6139, lng: 77.209 };
-  const near = item({ itemId: 'near', lat: 28.62, lng: 77.21 });
-  const far = item({ itemId: 'far', lat: 28.7, lng: 77.3 });
-  const blanket = item({ itemId: 'blanket', type: 'blanket_bundle', lat: 28.614, lng: 77.209 });
+  const origin = { lat: 23.3441, lng: 85.3096 };
+  const near = item({ itemId: 'near', lat: 23.3502, lng: 85.3106 });
+  const far = item({ itemId: 'far', lat: 23.4302, lng: 85.4006 });
+  const blanket = item({ itemId: 'blanket', type: 'blanket_bundle', lat: 23.3442, lng: 85.3096 });
 
   it('puts beds first, then the shortest travel time (roads can beat straight lines)', async () => {
     const router: RouteRanker = { travel: async (_o, d) => d.map((x) => ({ meters: 1, seconds: x === far ? 60 : 600 })) };
@@ -193,7 +193,7 @@ describe('ranking by travel time', () => {
     const router = new StraightLineRouter();
     let asked = 0;
     const counting: RouteRanker = { travel: async (o, d) => ((asked = d.length), router.travel(o, d)) };
-    const many = Array.from({ length: 25 }, (_, i) => cand(item({ itemId: `s${i}`, lat: 28.61 + i / 1000 })));
+    const many = Array.from({ length: 25 }, (_, i) => cand(item({ itemId: `s${i}`, lat: 23.3402 + i / 1000 })));
     const out = await rankByTravel(counting, origin, many);
     expect(asked).toBe(MAX_ROUTED);
     expect(out).toHaveLength(25);
@@ -209,8 +209,8 @@ describe('ranking by travel time', () => {
     const out = await new LocationRouteRanker(new GeoRoutesClient({ region: 'ap-southeast-2' })).travel(origin, [near, far]);
     expect(out).toEqual([{ meters: 1200, seconds: 300 }, undefined]);
     const input = geo.commandCalls(CalculateRouteMatrixCommand)[0]!.args[0].input;
-    expect(input.Origins).toEqual([{ Position: [77.209, 28.6139] }]);
-    expect(input.Destinations![0]).toEqual({ Position: [77.21, 28.62] });
+    expect(input.Origins).toEqual([{ Position: [85.3096, 23.3441] }]);
+    expect(input.Destinations![0]).toEqual({ Position: [85.3106, 23.3502] });
     expect(input).toMatchObject({ RoutingBoundary: { Unbounded: true }, TravelMode: 'Car', DepartNow: true });
     geo.restore();
   });

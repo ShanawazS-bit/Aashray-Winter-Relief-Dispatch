@@ -15,9 +15,9 @@ export interface BBox {
 }
 export const bboxParam = (b: BBox) => [b.minLat, b.minLng, b.maxLat, b.maxLng].map((n) => n.toFixed(3)).join(',');
 
-/** Default coordinator viewport: Delhi, where the fake seed data is. */
-export const DELHI_BBOX: BBox = { minLat: 28.4, minLng: 76.84, maxLat: 28.88, maxLng: 77.35 };
-export const DEMO_NEAR = toNearCell(28.6139, 77.209);
+/** Default coordinator viewport: Ranchi, where most of the fake seed data is (pan to Jamshedpur or Dhanbad). */
+export const RANCHI_BBOX: BBox = { minLat: 23.13, minLng: 84.94, maxLat: 23.61, maxLng: 85.45 };
+export const DEMO_NEAR = toNearCell(23.3441, 85.3096);
 
 export const LOCATION_DENIED = 'Allow location to see requests near you. Only your rough area (about 5 km) is sent.';
 export const NO_GEOLOCATION = 'This browser cannot share location.';

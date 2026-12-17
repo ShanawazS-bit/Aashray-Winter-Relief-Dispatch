@@ -12,7 +12,7 @@ import { decideRoute, type CleanTriage } from '../src/lib/triage.js';
 
 const ist = (h: number, m = 0) => Date.UTC(2026, 11, 17, h, m) - (5 * 60 + 30) * 60_000;
 const MIN = 60_000;
-const DELHI = { lat: 28.6139, lng: 77.209 };
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
 const vol = (id: string): Principal => ({ userId: id, groups: ['volunteer'] });
 const COORD: Principal = { userId: 'coord-1', groups: ['coordinator'] };
 
@@ -32,14 +32,14 @@ const call = (method: string, path: string, body: Record<string, unknown> = {}, 
   const [p, qs] = path.split('?');
   return route(d, { method, path: p!, body, principal, headers: {}, query: Object.fromEntries(new URLSearchParams(qs ?? '')) });
 };
-const DELHI_BBOX = '28.40,76.84,28.88,77.35';
+const RANCHI_BBOX = '23.130,84.940,23.610,85.450';
 
 async function report(opts: { capturedAt?: number; reportId?: string; statusToken?: string } = {}) {
   const reportId = opts.reportId ?? randomUUID();
   const statusToken = opts.statusToken ?? randomBytes(32).toString('base64url');
   await call('POST', '/reports/upload', { reportId });
   await d.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
-  const res = await call('POST', '/reports', { reportId, statusToken, ...DELHI, capturedAt: opts.capturedAt ?? clock.now(), childConcern: false });
+  const res = await call('POST', '/reports', { reportId, statusToken, ...RANCHI, capturedAt: opts.capturedAt ?? clock.now(), childConcern: false });
   await d.workflow.lastRun;
   return { reportId, statusToken, res };
 }
@@ -115,7 +115,7 @@ describe('holds during handoff', () => {
 describe('report submission edge cases', () => {
   it('replaying a reportId with a different status token is refused', async () => {
     const r = await report();
-    const again = await call('POST', '/reports', { reportId: r.reportId, statusToken: randomBytes(32).toString('base64url'), ...DELHI, capturedAt: clock.now() });
+    const again = await call('POST', '/reports', { reportId: r.reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now() });
     expect(again).toMatchObject({ status: 409, body: { error: 'REPORT_EXISTS' } });
   });
 
@@ -155,7 +155,7 @@ describe('coordinator volunteer management', () => {
     const vols = (await call('GET', '/coordinator/volunteers', {}, COORD)).body as { fakeSeed?: boolean; displayName: string }[];
     expect(vols.length).toBeGreaterThan(0);
     expect(vols.every((v) => v.fakeSeed && v.displayName.startsWith('[FAKE]'))).toBe(true);
-    const supply = (await call('GET', `/coordinator/supply?bbox=${DELHI_BBOX}`, {}, COORD)).body as { fakeSeed: boolean }[];
+    const supply = (await call('GET', `/coordinator/supply?bbox=${RANCHI_BBOX}`, {}, COORD)).body as { fakeSeed: boolean }[];
     expect(supply.length).toBeGreaterThan(0);
     expect(supply.every((s) => s.fakeSeed)).toBe(true);
   });
@@ -174,7 +174,7 @@ describe('workflow steps', () => {
   it('day: approved unverified volunteers are woken too', async () => {
     await call('POST', '/coordinator/volunteers/vol-fake-new/approve', { verified: false }, COORD);
     // Waves wake volunteers by rough area: the new volunteer's app shares its ~5 km cell first.
-    await call('GET', `/volunteer/tickets?near=${ngeohash.encode(28.6139, 77.209, 5)}`, {}, { userId: 'vol-fake-new', groups: ['volunteer'] });
+    await call('GET', `/volunteer/tickets?near=${ngeohash.encode(23.3441, 85.3096, 5)}`, {}, { userId: 'vol-fake-new', groups: ['volunteer'] });
     await report();
     expect(d.notifier.sent.at(-1)!.volunteerIds).toContain('vol-fake-new');
   });
@@ -192,7 +192,7 @@ describe('workflow steps', () => {
 
   it('escalate never stores arbitrary error text as the reason', async () => {
     const a = await report();
-    await escalateStep(d, a.reportId, 'lat 28.61 phone 98xxxxxx');
+    await escalateStep(d, a.reportId, 'lat 23.3402 phone 98xxxxxx');
     expect(await d.repo.getTicket(a.reportId)).toMatchObject({ escalationReason: 'WORKFLOW_ERROR' });
     for (const name of ['TypeError', 'Lambda.ServiceException', 'States.TaskFailed']) {
       d = makeMemoryDeps({ clock }); // fresh state: a second report at the same spot would merge
@@ -256,12 +256,12 @@ describe('rule edge cases', () => {
 });
 
 describe('geo-bounded reads (no whole-table fetches)', () => {
-  const NEAR = geohash(DELHI.lat, DELHI.lng, 5);
+  const NEAR = geohash(RANCHI.lat, RANCHI.lng, 5);
   const MUMBAI_NEAR = geohash(19.076, 72.8777, 5);
 
   it('the volunteer inbox needs a coarse geohash-5 cell, not exact coordinates', async () => {
     await report();
-    for (const near of [undefined, '28.61,77.20', 'ttnf', 'ttnfv2u', 'TTNFV']) {
+    for (const near of [undefined, '23.3402,85.3006', 'tuhs', 'tuhsv9x', 'TUHSV']) {
       const q = near === undefined ? '' : `?near=${encodeURIComponent(near)}`;
       expect(await call('GET', `/volunteer/tickets${q}`, {}, vol('vol-fake-asha'))).toMatchObject({ status: 400, body: { error: 'NEAR_REQUIRED' } });
     }
@@ -277,17 +277,17 @@ describe('geo-bounded reads (no whole-table fetches)', () => {
 
   it('the live map returns only tickets in the viewport, and refuses missing or huge viewports', async () => {
     const r = await report();
-    const inView = (await call('GET', `/coordinator/tickets?bbox=${DELHI_BBOX}`, {}, COORD)).body as { ticketId: string }[];
+    const inView = (await call('GET', `/coordinator/tickets?bbox=${RANCHI_BBOX}`, {}, COORD)).body as { ticketId: string }[];
     expect(inView.map((t) => t.ticketId)).toEqual([r.reportId]);
     expect((await call('GET', '/coordinator/tickets?bbox=18.9,72.7,19.3,73.1', {}, COORD)).body).toEqual([]);
     expect(await call('GET', '/coordinator/tickets', {}, COORD)).toMatchObject({ status: 400, body: { error: 'BBOX_REQUIRED' } });
-    expect(await call('GET', '/coordinator/tickets?bbox=28.9,77.3,28.4,76.8', {}, COORD)).toMatchObject({ status: 400 });
+    expect(await call('GET', '/coordinator/tickets?bbox=23.6302,85.4006,23.1302,84.9006', {}, COORD)).toMatchObject({ status: 400 });
     expect(await call('GET', '/coordinator/tickets?bbox=8,68,37,97', {}, COORD)).toMatchObject({ status: 400, body: { error: 'VIEWPORT_TOO_LARGE' } });
   });
 
   it('the live map never exposes the task token or raw image key', async () => {
     await report();
-    const body = JSON.stringify((await call('GET', `/coordinator/tickets?bbox=${DELHI_BBOX}`, {}, COORD)).body);
+    const body = JSON.stringify((await call('GET', `/coordinator/tickets?bbox=${RANCHI_BBOX}`, {}, COORD)).body);
     expect(body).not.toMatch(/taskToken|rawImageKey|handoff"/);
   });
 
@@ -300,17 +300,21 @@ describe('geo-bounded reads (no whole-table fetches)', () => {
   });
 
   it('supply on the map is bounded by the viewport too', async () => {
-    const inView = (await call('GET', `/coordinator/supply?bbox=${DELHI_BBOX}`, {}, COORD)).body as unknown[];
-    expect(inView.length).toBe(d.repo.supply.size);
+    const ids = async (bbox: string) => ((await call('GET', `/coordinator/supply?bbox=${bbox}`, {}, COORD)).body as { itemId: string }[]).map((x) => x.itemId);
+    const ranchi = await ids(RANCHI_BBOX);
+    expect(ranchi).toContain('shelter-fake-01');
+    expect(ranchi.some((id) => /jsr|dhn/.test(id))).toBe(false);
+    expect((await ids('22.70,86.10,22.90,86.30')).sort()).toEqual(['blankets-fake-jsr', 'shelter-fake-jsr']); // Jamshedpur only
+    expect((await ids('23.70,86.35,23.90,86.50')).sort()).toEqual(['blankets-fake-dhn', 'shelter-fake-dhn']); // Dhanbad only
     expect((await call('GET', '/coordinator/supply?bbox=18.9,72.7,19.3,73.1', {}, COORD)).body).toEqual([]);
   });
 
   it('closing a ticket removes it from the open-tickets index', async () => {
     const r = await assigned();
-    expect((await d.repo.getTicket(r.reportId))!.openZone).toBe(geohash(DELHI.lat, DELHI.lng, 4));
+    expect((await d.repo.getTicket(r.reportId))!.openZone).toBe(geohash(RANCHI.lat, RANCHI.lng, 4));
     await call('POST', `/volunteer/tickets/${r.reportId}/close`, { outcome: 'declined' }, vol('vol-fake-asha'));
     expect((await d.repo.getTicket(r.reportId))!.openZone).toBeUndefined();
-    expect(await call('GET', `/coordinator/tickets?bbox=${DELHI_BBOX}`, {}, COORD)).toMatchObject({ body: [] });
+    expect(await call('GET', `/coordinator/tickets?bbox=${RANCHI_BBOX}`, {}, COORD)).toMatchObject({ body: [] });
   });
 
   it('matching skips supply that is closed for the night, and never reads supply outside the nearby zones', async () => {

@@ -39,7 +39,7 @@ async function reachable() {
 const available = await reachable();
 
 const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
-const DELHI = { lat: 28.6139, lng: 77.209 };
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
 const vol = (id: string): Principal => ({ userId: id, groups: ['volunteer'] });
 
 /** Table definitions straight from the CDK stack, keyed by logical name (Tickets, Supply, ...). */
@@ -110,10 +110,10 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
       ticketId: id,
       status: 'received',
       version: 0,
-      ...DELHI,
-      geohash7: geohash(DELHI.lat, DELHI.lng, 7),
-      geohash6: geohash(DELHI.lat, DELHI.lng, 6),
-      openZone: geohash(DELHI.lat, DELHI.lng, ZONE_PRECISION),
+      ...RANCHI,
+      geohash7: geohash(RANCHI.lat, RANCHI.lng, 7),
+      geohash6: geohash(RANCHI.lat, RANCHI.lng, 6),
+      openZone: geohash(RANCHI.lat, RANCHI.lng, ZONE_PRECISION),
       baseConfidence: 'high',
       capturedAt: ist(14),
       lastConfirmedAt: ist(14),
@@ -130,7 +130,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
   const ev = (t: Ticket) => ({ ticketId: t.ticketId, timestamp: t.createdAt, actorRole: 'reporter' as const, actorPseudoId: 'reporter', fromState: 'none' as const, toState: 'received' as const, reasonCode: 'R' });
 
   it('lock items make simultaneous reports in one place create exactly one ticket', async () => {
-    const cells = [geohash(DELHI.lat, DELHI.lng, 7), ...ngeohash.neighbors(geohash(DELHI.lat, DELHI.lng, 7))];
+    const cells = [geohash(RANCHI.lat, RANCHI.lng, 7), ...ngeohash.neighbors(geohash(RANCHI.lat, RANCHI.lng, 7))];
     const [a, b] = [ticket(), ticket()];
     const results = await Promise.all([repo.createTicketWithLocks(a, cells, 5000, ev(a)), repo.createTicketWithLocks(b, cells, 5000, ev(b))]);
     expect(results.map((r) => r.kind).sort()).toEqual(['created', 'locked']);
@@ -141,7 +141,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
 
   it('bed slot sharding: 70 concurrent holds on a 60-bed sharded shelter, exactly 60 win, all returned', async () => {
     const BIG = 'shelter-fake-big';
-    const zone = [geohash(28.8527, 77.0929, ZONE_PRECISION)];
+    const zone = [geohash(23.5829, 85.1935, ZONE_PRECISION)];
     const beds = async () => (await repo.listSupplyInZones(zone)).find((x) => x.itemId === BIG)!.available;
     expect(await beds()).toBe(60);
     // Some 3-person families too, so multi-shard takes happen as shards run low.
@@ -191,7 +191,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     expect(stored).not.toHaveProperty('ttl');
     expect(await repo.putChat({ ...stored, msgCount: 2 }, 1)).toBe(true);
     expect(await repo.putChat({ ...stored, msgCount: 3 }, 1)).toBe(false); // stale version loses
-    expect(await repo.findOpenTicketsInCells(['ttnfv2u'])).toEqual([]); // CHAT# items never look like tickets
+    expect(await repo.findOpenTicketsInCells(['tuhsv9x'])).toEqual([]); // CHAT# items never look like tickets
 
     await repo.registerVolunteer({ volunteerId: 'donor-wa', displayName: '[FAKE] Mess', approved: true, verified: false, kind: 'donor' });
     expect(await repo.setDonorPhone('donor-wa', 'ph-1')).toBe(true);
@@ -214,7 +214,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
   });
 
   it('byArea finds free, on-shift volunteers by zone (verified only when asked)', async () => {
-    const zone = geohash(28.6139, 77.209, 4);
+    const zone = geohash(23.3441, 85.3096, 4);
     const free = await repo.listAvailableVolunteersInZones([zone], { verifiedOnly: false, seenSince: 0 });
     expect(free.map((v) => v.volunteerId)).toContain('vol-fake-asha');
     expect(free.map((v) => v.volunteerId)).not.toContain('vol-fake-new'); // unapproved, no area
@@ -224,13 +224,13 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
   it('the last bed goes to exactly one ticket under a real race', async () => {
     const results = await Promise.all(Array.from({ length: 5 }, (_, i) => repo.holdSupply('shelter-fake-03', `t${i}`, 2, 9e15)));
     expect(results.filter(Boolean)).toHaveLength(1);
-    const items = await repo.listSupplyInZones([geohash(28.6507, 77.2334, ZONE_PRECISION)]);
+    const items = await repo.listSupplyInZones([geohash(23.3809, 85.3340, ZONE_PRECISION)]);
     expect(items.find((s) => s.itemId === 'shelter-fake-03')!.available).toBe(0);
     // Release returns the beds exactly once.
     const winner = `t${results.indexOf(true)}`;
     expect(await repo.releaseHold(winner)).toBe(true);
     expect(await repo.releaseHold(winner)).toBe(false);
-    expect((await repo.listSupplyInZones([geohash(28.6507, 77.2334, ZONE_PRECISION)])).find((s) => s.itemId === 'shelter-fake-03')!.available).toBe(2);
+    expect((await repo.listSupplyInZones([geohash(23.3809, 85.3340, ZONE_PRECISION)])).find((s) => s.itemId === 'shelter-fake-03')!.available).toBe(2);
   });
 
   it('transitions are conditional on status and version, claim volunteers atomically, and append an event', async () => {
@@ -258,7 +258,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
   it('the sparse open-tickets index: geo queries find open tickets, and a closed ticket drops out', async () => {
     const t = ticket({ status: 'matching' });
     await repo.createTicketWithLocks(t, [], 0, ev(t));
-    const cell5 = geohash(DELHI.lat, DELHI.lng, 5);
+    const cell5 = geohash(RANCHI.lat, RANCHI.lng, 5);
     expect((await repo.listOpenInCells([cell5], ['matching'])).map((x) => x.ticketId)).toEqual([t.ticketId]);
     expect((await repo.findOpenTicketsInCells([t.geohash7])).map((x) => x.ticketId)).toEqual([t.ticketId]);
     expect(await repo.listOpenInCells([geohash(19.076, 72.8777, 5)])).toEqual([]);
@@ -269,7 +269,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
   });
 
   it('pages through more than 1 MB: nothing is lost past the first page', async () => {
-    const zone = geohash(DELHI.lat, DELHI.lng, ZONE_PRECISION);
+    const zone = geohash(RANCHI.lat, RANCHI.lng, ZONE_PRECISION);
     const pad = 'x'.repeat(1500);
     const ids: string[] = [];
     for (let b = 0; b < 32; b++) {
@@ -317,7 +317,7 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     const statusToken = randomBytes(32).toString('base64url');
     await call('POST', '/reports/upload', { reportId });
     await deps.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
-    expect((await call('POST', '/reports', { reportId, statusToken, ...DELHI, capturedAt: clock.now() })).status).toBe(200);
+    expect((await call('POST', '/reports', { reportId, statusToken, ...RANCHI, capturedAt: clock.now() })).status).toBe(200);
     await deps.workflow.lastRun;
     const status = async () => ((await route(deps, { method: 'GET', path: `/reports/${reportId}/status`, body: {}, headers: { 'x-status-token': statusToken } })).body as { state: string }).state;
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import CoordinatorMap, { type Pin } from '../components/CoordinatorMap';
 import { api, errorText } from '../lib/api';
-import { bboxParam, DELHI_BBOX, type BBox } from '../lib/near';
+import { bboxParam, RANCHI_BBOX, type BBox } from '../lib/near';
 import { usePoll } from '../lib/usePoll';
 
 interface CTicket {
@@ -68,7 +68,7 @@ export default function Coordinator() {
   const [tab, setTab] = useState<'queue' | 'volunteers' | 'supply'>('queue');
   const [selected, setSelected] = useState<string | null>(null);
   // The map asks only for its viewport; the queue lists statewide tickets that need a human.
-  const [bbox, setBbox] = useState<BBox>(DELHI_BBOX);
+  const [bbox, setBbox] = useState<BBox>(RANCHI_BBOX);
   const view = bboxParam(bbox);
   const inView = usePoll(() => api<CTicket[]>('GET', `/coordinator/tickets?bbox=${view}`), 5_000, [view]);
   // P0 (safeguarding) and P2 (routine) are separate queues; P0 is polled and shown first, always.

@@ -29,7 +29,7 @@ export default function CoordinatorMap({ pins, onSelect, onViewport }: { pins: P
     map.current = new maplibregl.Map({
       container: el.current,
       style: `https://maps.geo.${REGION}.amazonaws.com/v2/styles/Standard/descriptor?key=${encodeURIComponent(KEY)}&political-view=IND`,
-      center: [77.209, 28.6139],
+      center: [85.3096, 23.3441],
       zoom: 11,
     });
     map.current.addControl(new maplibregl.NavigationControl(), 'top-right');

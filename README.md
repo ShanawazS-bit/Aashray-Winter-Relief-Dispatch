@@ -108,7 +108,7 @@ Then, on the web URL:
 
 1. **Volunteer:** sign up on the Staff page (any email you can read). The sign-up trigger puts you in the volunteer group, but you see no tickets yet.
 2. **Coordinator:** sign in and approve the volunteer.
-3. **Citizen:** open the report page on a phone (no login), check the 112 button shows first, take a photo and submit. Stand near Delhi's fake seed shelters, or the match finds no supply and the ticket goes to the coordinator queue.
+3. **Citizen:** open the report page on a phone (no login), check the 112 button shows first, take a photo and submit. Stand near the fake seed shelters in Ranchi, Jamshedpur or Dhanbad, or the match finds no supply and the ticket goes to the coordinator queue.
 4. **Volunteer:** the request appears in the inbox (allow rough location). Accept, then confirm on the confirm page.
 5. **Caretaker:** sign in and read the handoff code for the incoming person. The volunteer enters it, adds the drop-off photo and closes the run.
 6. **Citizen:** the status page shows only Received, Assigned, Resolved.

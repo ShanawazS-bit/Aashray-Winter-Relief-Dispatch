@@ -9,7 +9,7 @@ import type { Principal } from '../src/core/auth.js';
 import { escalateStep } from '../src/core/pipeline.js';
 import { route } from '../src/core/router.js';
 
-const DELHI = { lat: 28.6139, lng: 77.209 };
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
 const COORD: Principal = { userId: 'coord-1', groups: ['coordinator'] };
 let JPEG: Uint8Array;
 let d: MemoryDeps;
@@ -23,7 +23,7 @@ beforeEach(() => {
   d = makeMemoryDeps({ clock });
 });
 
-async function report(extra: Record<string, unknown> = {}, at = DELHI) {
+async function report(extra: Record<string, unknown> = {}, at = RANCHI) {
   const reportId = randomUUID();
   await route(d, { method: 'POST', path: '/reports/upload', body: { reportId }, headers: {} });
   await d.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');

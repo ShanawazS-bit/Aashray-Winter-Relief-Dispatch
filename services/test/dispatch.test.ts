@@ -13,7 +13,7 @@ import { route } from '../src/core/router.js';
 import { handler as timerHandler } from '../src/handlers/timers.js';
 
 const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
-const DELHI = { lat: 28.6139, lng: 77.209 };
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
 const vol = (id: string): Principal => ({ userId: id, groups: ['volunteer'] });
 
 let JPEG: Uint8Array;
@@ -29,7 +29,7 @@ function crowd(opts: { verified?: (i: number) => boolean } = {}): string[] {
   d.repo.volunteers.clear();
   const ids: string[] = [];
   for (let i = 0; i < 20; i++) {
-    const cell = ngeohash.encode(DELHI.lat + i * 0.009, DELHI.lng, 5);
+    const cell = ngeohash.encode(RANCHI.lat + i * 0.009, RANCHI.lng, 5);
     const v: Volunteer = {
       volunteerId: `v${String(i).padStart(2, '0')}`,
       displayName: `[FAKE] Volunteer ${i}`,
@@ -51,7 +51,7 @@ async function report() {
   const reportId = randomUUID();
   await route(d, { method: 'POST', path: '/reports/upload', body: { reportId }, headers: {} });
   await d.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
-  await route(d, { method: 'POST', path: '/reports', body: { reportId, statusToken: randomBytes(32).toString('base64url'), ...DELHI, capturedAt: clock.now() }, headers: {} });
+  await route(d, { method: 'POST', path: '/reports', body: { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now() }, headers: {} });
   await d.workflow.lastRun;
   return reportId;
 }
@@ -121,7 +121,7 @@ describe('wave dispatch', () => {
 
   it('the inbox records only the rough ~5 km cell, at most every few minutes', async () => {
     const setArea = vi.spyOn(d.repo, 'setVolunteerArea');
-    const near = ngeohash.encode(DELHI.lat, DELHI.lng, 5);
+    const near = ngeohash.neighbor(d.repo.volunteers.get('vol-fake-ravi')!.areaCell!, [1, 0]); // a cell Ravi is not in yet
     await route(d, { method: 'GET', path: '/volunteer/tickets', query: { near }, body: {}, principal: vol('vol-fake-ravi'), headers: {} });
     await route(d, { method: 'GET', path: '/volunteer/tickets', query: { near }, body: {}, principal: vol('vol-fake-ravi'), headers: {} });
     expect(setArea).toHaveBeenCalledTimes(1);

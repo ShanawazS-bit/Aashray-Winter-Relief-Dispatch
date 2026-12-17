@@ -9,9 +9,9 @@ import ngeohash from 'ngeohash';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { startDevServer, type DevServer } from '../../src/local/server.js';
 
-const DELHI = { lat: 28.6139, lng: 77.209 };
-const NEAR = ngeohash.encode(DELHI.lat, DELHI.lng, 5);
-const BBOX = '28.400,76.840,28.880,77.350';
+const RANCHI = { lat: 23.3441, lng: 85.3096 };
+const NEAR = ngeohash.encode(RANCHI.lat, RANCHI.lng, 5);
+const BBOX = '23.130,84.940,23.610,85.450';
 
 let dev: DevServer;
 let JPEG: Uint8Array;
@@ -61,7 +61,7 @@ async function report(capturedAt = Date.now() + offset) {
   expect(up.status).toBe(200);
   const uploaded = await postForm((up.body as unknown as { upload: { url: string; fields: Record<string, string> } }).upload, JPEG);
   expect(uploaded.status).toBe(204);
-  const sub = await http('POST', '/reports', { body: { reportId, statusToken, ...DELHI, capturedAt, childConcern: false } });
+  const sub = await http('POST', '/reports', { body: { reportId, statusToken, ...RANCHI, capturedAt, childConcern: false } });
   expect(sub.status).toBe(200);
   await dev.deps.workflow.lastRun;
   const status = async () => (await http('GET', `/reports/${reportId}/status`, { headers: { 'x-status-token': statusToken } })).body as unknown as { state: string };
