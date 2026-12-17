@@ -202,6 +202,17 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     expect(await repo.findDonorsByPhoneHash('ph-2')).toEqual([]);
   });
 
+  it('approval works on real DynamoDB, and donors and volunteers never turn into each other', async () => {
+    await repo.registerVolunteer({ volunteerId: 'appr-vol', displayName: '[FAKE] Vol', approved: false, verified: false, kind: 'volunteer' });
+    await repo.registerVolunteer({ volunteerId: 'appr-donor', displayName: '[FAKE] Mess', approved: false, verified: false, kind: 'donor' });
+    expect(await repo.setVolunteerApproval('appr-vol', true, true, 'volunteer', 'BIKE')).toBe(true);
+    expect(await repo.getVolunteer('appr-vol')).toMatchObject({ approved: true, verified: true, vehicleType: 'BIKE' });
+    expect(await repo.setVolunteerApproval('appr-donor', true, false, 'donor', 'NONE')).toBe(true);
+    expect(await repo.setVolunteerApproval('appr-donor', true, false, 'volunteer', 'NONE')).toBe(false);
+    expect(await repo.setVolunteerApproval('appr-vol', true, false, 'donor', 'NONE')).toBe(false);
+    expect(await repo.setVolunteerApproval('nobody', true, false, 'volunteer', 'NONE')).toBe(false);
+  });
+
   it('byArea finds free, on-shift volunteers by zone (verified only when asked)', async () => {
     const zone = geohash(28.6139, 77.209, 4);
     const free = await repo.listAvailableVolunteersInZones([zone], { verifiedOnly: false, seenSince: 0 });

@@ -54,13 +54,15 @@ export async function escalate(
   for (let attempt = 0; attempt < ESCALATE_ATTEMPTS; attempt++) {
     const t = await deps.repo.getTicket(ticketId);
     if (!t || !from.includes(t.status)) return false;
+    // Safeguarding is always P0, whichever step escalates it (e.g. no person found in the photo).
+    const q = t.safeguarding || t.reporterFlaggedChild ? 'P0' : queue;
     const team = [...new Set([...(t.team ?? []), ...(t.firstAcceptorId ? [t.firstAcceptorId] : [])])];
     const updated = await deps.repo.transition({
       ticketId,
       from: [t.status],
       expectedVersion: t.version,
       to: 'escalated',
-      set: { queue, escalationReason: reason, ...extra },
+      set: { queue: q, escalationReason: reason, ...extra },
       remove: ['taskToken', 'firstAcceptorId', 'team', 'supplyHold', 'nightRun'],
       releaseVolunteers: team,
       event: { ...SYSTEM, reasonCode: reason },
@@ -70,7 +72,7 @@ export async function escalate(
       // Only after the status change succeeded: return any held supply to stock.
       await deps.repo.releaseHold(ticketId);
       log.warn('ticket escalated', { ticketId, reason });
-      await alertCoordinators(deps, queue, ticketId, reason);
+      await alertCoordinators(deps, q, ticketId, reason);
       return true;
     }
   }

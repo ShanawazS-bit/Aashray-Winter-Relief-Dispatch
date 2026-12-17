@@ -22,8 +22,10 @@ export function cloudApiSecret(secretArn: string, sm = new SecretsManagerClient(
     if (!cached || Date.now() - cached.at > SECRET_TTL_MS) {
       const value = sm.send(new GetSecretValueCommand({ SecretId: secretArn })).then((r) => {
         const s = JSON.parse(r.SecretString ?? '{}') as Partial<CloudApiSecret>;
-        if (!s.accessToken || !s.appSecret || !s.verifyToken) throw new Error('WhatsApp Cloud API secret is not filled in');
-        return s as CloudApiSecret;
+        // Only the generated verifyToken must exist: Meta's subscription check can run before a person
+        // fills in the rest. Empty appSecret fails every signature; empty accessToken fails every send.
+        if (!s.verifyToken) throw new Error('WhatsApp Cloud API secret has no verifyToken');
+        return { accessToken: s.accessToken ?? '', appSecret: s.appSecret ?? '', verifyToken: s.verifyToken };
       });
       value.catch(() => (cached = undefined)); // retry next call instead of caching a failure
       cached = { at: Date.now(), value };
@@ -48,6 +50,7 @@ export class CloudApiMessenger implements Messenger {
 
   private async graph(path: string, init: RequestInit = {}) {
     const { accessToken } = await this.secret();
+    if (!accessToken) throw new Error('WhatsApp access token is not filled in');
     const r = await this.fetchFn(`https://graph.facebook.com/${this.graphVersion}/${path}`, {
       ...init,
       headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json', ...(init.headers ?? {}) },

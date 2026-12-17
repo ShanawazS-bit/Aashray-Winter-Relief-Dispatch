@@ -56,6 +56,19 @@ describe('Meta Cloud API webhook', () => {
     expect((await get({ 'hub.mode': 'subscribe', 'hub.verify_token': S.verifyToken, 'hub.challenge': '<script>' })).statusCode).toBe(403);
   });
 
+  it('passes the subscription check before the token and app secret are filled in, but accepts no messages', async () => {
+    const empty = { ...S, accessToken: '', appSecret: '' };
+    const published: string[] = [];
+    const deps = { secret: async () => empty, publish: async (m: string) => void published.push(m) };
+    const q = { 'hub.mode': 'subscribe', 'hub.verify_token': S.verifyToken, 'hub.challenge': '42' };
+    expect(await handleWebhook({ httpMethod: 'GET', headers: {}, body: null, isBase64Encoded: false, queryStringParameters: q }, deps)).toMatchObject({ statusCode: 200, body: '42' });
+    const body = webhookBody();
+    const r = await handleWebhook({ httpMethod: 'POST', headers: { 'x-hub-signature-256': sign(body, '') }, body, isBase64Encoded: false, queryStringParameters: null }, deps);
+    expect(r.statusCode).toBe(401);
+    expect(published).toEqual([]);
+    await expect(new CloudApiMessenger(PHONE_ID, async () => empty, new MemoryImageStore()).send('+919811100001', 'x')).rejects.toThrow('not filled in');
+  });
+
   it('publishes signed messages and drops unsigned ones without reading them', async () => {
     const published: string[] = [];
     const post = (body: string, headers: Record<string, string>) =>

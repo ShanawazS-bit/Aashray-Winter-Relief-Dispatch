@@ -779,8 +779,9 @@ export class DynamoRepo implements Repo {
           TableName: this.t.volunteers,
           Key: { volunteerId },
           UpdateExpression: 'SET approved = :a, verified = :v, kind = :k, vehicleType = :vt',
-          // Donor and volunteer records never change into each other.
-          ConditionExpression: 'attribute_exists(volunteerId) AND ((kind = :donor) = (:k = :donor))',
+          // Donor and volunteer records never change into each other. (DynamoDB cannot compare two comparisons.)
+          ConditionExpression:
+            kind === 'donor' ? 'attribute_exists(volunteerId) AND kind = :donor' : 'attribute_exists(volunteerId) AND (attribute_not_exists(kind) OR kind <> :donor)',
           ExpressionAttributeValues: { ':a': approved, ':v': verified, ':k': kind, ':vt': vehicleType, ':donor': 'donor' },
         }),
       );

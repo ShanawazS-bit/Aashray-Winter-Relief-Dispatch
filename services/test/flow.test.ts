@@ -296,6 +296,13 @@ describe('failure paths go to a coordinator', () => {
     expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'NO_PERSON_DETECTED' });
   });
 
+  it('a child concern with no person in the photo still goes to the P0 queue (found live)', async () => {
+    d.detector.faces = [];
+    d.detector.people = [];
+    const r = await report({ childConcern: true });
+    expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'NO_PERSON_DETECTED', queue: 'P0', safeguarding: true });
+  });
+
   it('invalid model output goes to a coordinator', async () => {
     d.triageModel.text = '{"headcount": 2, "priority": "dispatch now"}';
     const r = await report();
