@@ -24,10 +24,14 @@ const voiceKey = (draftId: string) => `voice/${draftId}.ogg`;
 /** Deterministic, so a retried submit replays instead of conflicting. */
 const statusToken = (pepper: string, draftId: string) => createHmac('sha256', pepper).update(`wa-status:${draftId}`).digest('base64url');
 
-async function newSession(deps: Deps, senderHash: string, now: number): Promise<ChatSession> {
+/** The donor this number is linked to, if exactly one. Looked up on every message: a link can be added later. */
+async function linkedDonor(deps: Deps, senderHash: string) {
   const donors = (await deps.repo.findDonorsByPhoneHash(senderHash)).filter((v) => v.kind === 'donor');
   if (donors.length > 1) log.warn('whatsapp number on several donors', { count: donors.length });
-  const donor = donors.length === 1 ? donors[0] : undefined;
+  return donors.length === 1 ? donors[0] : undefined;
+}
+
+async function newSession(deps: Deps, senderHash: string, now: number, donor?: { volunteerId: string }): Promise<ChatSession> {
   return {
     senderHash,
     version: 0,
@@ -193,7 +197,12 @@ export async function handleWhatsApp(deps: Deps, m: Inbound): Promise<void> {
   for (let attempt = 0; attempt < 4; attempt++) {
     const prev = await deps.repo.getChat(senderHash);
     if (prev?.seen.includes(m.id)) return;
-    const s = prev ? structuredClone(prev) : await newSession(deps, senderHash, now);
+    const donor = await linkedDonor(deps, senderHash);
+    let s = prev ? structuredClone(prev) : await newSession(deps, senderHash, now, donor);
+    if (prev && prev.donorId !== donor?.volunteerId) {
+      // Linked (or relinked) since the chat began: start over in the right role, keep the rate limit and dedupe.
+      s = { ...(await newSession(deps, senderHash, now, donor)), version: prev.version, seen: prev.seen, windowStart: prev.windowStart, msgCount: prev.msgCount, ...(prev.lastTicketId && { lastTicketId: prev.lastTicketId }) };
+    }
     s.seen = [...s.seen, m.id].slice(-20);
     if (now - s.windowStart >= HOUR_MS) Object.assign(s, { windowStart: now, msgCount: 0 });
     s.msgCount += 1;

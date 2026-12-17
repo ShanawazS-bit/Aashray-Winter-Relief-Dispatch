@@ -196,6 +196,12 @@ describe('donor listings over WhatsApp', () => {
     expect(ticketsNow()).toHaveLength(0);
   });
 
+  it('a number that chatted as a citizen becomes a donor chat as soon as it is linked (no stale role)', async () => {
+    expect((await send(DONOR_PHONE, text('hi')))[0]).toBe(TEXT.greeting);
+    await registerPhone();
+    expect((await send(DONOR_PHONE, text('hi again')))[0]).toBe(TEXT.donorGreeting);
+  });
+
   it('answers a registered donor\'s plain text with the next step, and text never posts a listing (found live)', async () => {
     await registerPhone();
     const web = TEXT.listOnWeb('http://localhost:5173');

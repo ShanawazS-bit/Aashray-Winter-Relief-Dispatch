@@ -83,6 +83,10 @@ describe('infrastructure rules', () => {
   it('protects the API with WAF', () => {
     t.resourceCountIs('AWS::WAFv2::WebACLAssociation', 1);
     t.hasResourceProperties('AWS::WAFv2::WebACL', { Scope: 'REGIONAL' });
+    // Both public write paths are rate limited per IP: citizen reports and the WhatsApp webhook.
+    const rules = Object.values(t.findResources('AWS::WAFv2::WebACL'))[0]!.Properties.Rules as { Name: string; Statement: { RateBasedStatement?: { ScopeDownStatement: { ByteMatchStatement: { SearchString: string } } } } }[];
+    const limited = rules.map((r) => r.Statement.RateBasedStatement?.ScopeDownStatement.ByteMatchStatement.SearchString).filter(Boolean);
+    expect(limited.sort()).toEqual(['/v1/reports', '/v1/whatsapp/webhook']);
   });
 
   it('gives every application Lambda its own role', () => {

@@ -671,6 +671,28 @@ export class DispatchStack extends Stack {
           statement: { managedRuleGroupStatement: { vendorName: 'AWS', name: 'AWSManagedRulesKnownBadInputsRuleSet' } },
           visibilityConfig: { cloudWatchMetricsEnabled: true, metricName: 'wrd-bad-inputs', sampledRequestsEnabled: false },
         },
+        {
+          // Meta posts from a few servers, so this is loose; a blocked delivery is retried by Meta, not lost.
+          // Forged posts are refused by the signature check in code; this caps how fast anyone can try.
+          name: 'webhook-rate-limit',
+          priority: 3,
+          action: { block: {} },
+          statement: {
+            rateBasedStatement: {
+              limit: 1000, // per 5 minutes per IP
+              aggregateKeyType: 'IP',
+              scopeDownStatement: {
+                byteMatchStatement: {
+                  fieldToMatch: { uriPath: {} },
+                  positionalConstraint: 'STARTS_WITH',
+                  searchString: '/v1/whatsapp/webhook',
+                  textTransformations: [{ priority: 0, type: 'NONE' }],
+                },
+              },
+            },
+          },
+          visibilityConfig: { cloudWatchMetricsEnabled: true, metricName: 'wrd-webhook-rate', sampledRequestsEnabled: false },
+        },
       ],
     });
     new wafv2.CfnWebACLAssociation(this, 'ApiWafAssoc', { resourceArn: api.deploymentStage.stageArn, webAclArn: waf.attrArn });
