@@ -49,6 +49,7 @@ It creates [FAKE] Cognito users with random passwords that are never printed, de
 | ST-21 | The WhatsApp webhook answers Meta's subscription check | Pass (after D2) |
 | AT-11 | v3 taps: a photo with nobody in shot is still dispatched; urgency 3 from no cover + wet clothes; headcount and landmark come from the taps | Pass |
 | AT-12 | Invalid taps (99 people) are refused with 400 before anything is created | Pass |
+| AT-22 | Real phone, WhatsApp end to end (16:36–16:38 IST): greeting with 112, photo saved, location pin, ticket created, blurred (KMS-encrypted copy kept, raw deleted), no person in shot and no taps so it went to the P2 coordinator queue (`NO_PERSON_DETECTED`), events REPORT_SUBMITTED then NO_PERSON_DETECTED | Pass (by hand) |
 
 Other checks, run by hand:
 
@@ -69,7 +70,7 @@ Other checks, run by hand:
 
 - **Bedrock triage:** removed (v3 tap triage), so nothing to test. Bedrock now only reads donor voice-note transcripts, which need real WhatsApp messages.
 - **Service worker:** wouldn't register in the embedded test browser. The server sends `sw.js` correctly; check it once in Chrome. Offline reports use IndexedDB, not the service worker.
-- **WhatsApp messages (real phone, 16:27–16:34 IST):** Meta to AWS works (signature checks pass) and AWS to WhatsApp works (greeting and photo replies delivered). A photo was downloaded and saved. The location pin never registered (D5); a full photo + pin to ticket run is still to be confirmed once D5 is deployed.
+- **WhatsApp messages (real phone, 16:27–16:34 IST):** Meta to AWS works (signature checks pass) and AWS to WhatsApp works (greeting and photo replies delivered). A photo was downloaded and saved. The first location attempts never registered (typed text and an unreadable share, D5); a pin sent with 📎 > Location then created the ticket (AT-22). Not tested yet: STATUS, CHILD, and donor voice notes.
 - **Hindi text:** checked on screen in the browser; not reviewed by a native speaker.
 - **Staff screens:** the volunteer, coordinator and caretaker screens were covered through the API, not clicked through in a browser.
 - **Night rule:** runs in ST-05 only when the test happens between 10 PM and 6 AM IST. Unit tests cover it either way.
