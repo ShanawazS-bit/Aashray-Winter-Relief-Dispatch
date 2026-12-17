@@ -82,7 +82,14 @@ async function citizenStep(deps: Deps, s: ChatSession, m: Inbound, replies: stri
   if (m.kind === 'audio') replies.push(TEXT.voiceForDonors);
   if (m.kind === 'image' && !(await savePhoto(deps, s, m.mediaId, replies))) return;
   if (m.kind === 'location') Object.assign(s, { lat: m.lat, lng: m.lng });
-  if (m.kind !== 'image' && m.kind !== 'location') return;
+  if (m.kind !== 'image' && m.kind !== 'location') {
+    // Never leave a reporter in silence (found live: a live-location share got no reply). Say what is missing.
+    if (m.kind === 'other') {
+      log.info('whatsapp message not handled', { reasonCode: m.type || 'none' });
+      replies.push(TEXT.unsupported);
+    } else if (replies.length === 0) replies.push(s.photo ? TEXT.needLocation : s.lat !== undefined ? TEXT.needPhoto : TEXT.howTo);
+    return;
+  }
 
   if (!s.photo) return void replies.push(TEXT.needPhoto);
   if (s.lat === undefined || s.lng === undefined) return void replies.push(TEXT.needLocation);
@@ -153,7 +160,11 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
   }
   if (m.kind === 'image' && !(await savePhoto(deps, s, m.mediaId, replies))) return;
   if (m.kind === 'location') Object.assign(s, { lat: m.lat, lng: m.lng, pinName: m.pinName });
-  if (m.kind === 'other' || (m.kind === 'text' && !temp)) return;
+  if (m.kind === 'other') {
+    log.info('whatsapp message not handled', { reasonCode: m.type || 'none' });
+    return void replies.push(TEXT.unsupported);
+  }
+  if (m.kind === 'text' && !temp) return;
 
   if (!s.voice) return void replies.push('Now send a voice note about the food.');
   const lat = s.lat ?? s.voice.pickupLat;

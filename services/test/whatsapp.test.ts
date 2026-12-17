@@ -53,6 +53,7 @@ describe('WhatsApp event parsing', () => {
         { from: '919811100001', id: 'wamid.5', type: 'location', location: { latitude: 200, longitude: 85.3006 } },
         { from: 'not-a-number', id: 'wamid.6', type: 'text', text: { body: 'x' } },
         { from: '919811100001', id: 'wamid.7', type: 'image', image: { id: '../../etc' } },
+        { from: '919811100001', id: 'wamid.8', type: 'unsupported', errors: [{ code: 131051 }] },
       ]),
     );
     expect(out).toEqual([
@@ -60,8 +61,9 @@ describe('WhatsApp event parsing', () => {
       { id: 'wamid.2', from: '+919811100001', kind: 'image', mediaId: '530339869524171' },
       { id: 'wamid.3', from: '+919811100001', kind: 'audio', mediaId: '123abc' },
       { id: 'wamid.4', from: '+919811100001', kind: 'location', lat: 23.3302, lng: 85.3006, pinName: 'Khadgarha bus stand' },
-      { id: 'wamid.5', from: '+919811100001', kind: 'other' },
-      { id: 'wamid.7', from: '+919811100001', kind: 'other' },
+      { id: 'wamid.5', from: '+919811100001', kind: 'other', type: 'location' },
+      { id: 'wamid.7', from: '+919811100001', kind: 'other', type: 'image' },
+      { id: 'wamid.8', from: '+919811100001', kind: 'other', type: 'unsupported' }, // live location on the Cloud API
     ]);
     expect(parseWhatsAppEvent(JSON.stringify({ whatsAppWebhookEntry: JSON.stringify({ changes: [{ value: { statuses: [{ status: 'sent' }] } }] }) }))).toEqual([]);
     expect(parseWhatsAppEvent('not json')).toEqual([]);
@@ -118,6 +120,15 @@ describe('citizen reports over WhatsApp', () => {
     expect(await send(CITIZEN, text('x'))).toEqual([]);
     clock.advance(3_600_000);
     expect(await send(CITIZEN, text('STATUS'))).toEqual([TEXT.noReport]);
+  });
+
+  it('never leaves a reporter in silence: other text and unreadable messages get the next step (found live)', async () => {
+    await send(CITIZEN, text('hi'));
+    expect(await send(CITIZEN, text('hello?'))).toEqual([TEXT.howTo]);
+    await send(CITIZEN, photo());
+    expect(await send(CITIZEN, { kind: 'other' })).toEqual([TEXT.unsupported]); // e.g. live location
+    expect(await send(CITIZEN, text('where do I send it'))).toEqual([TEXT.needLocation]);
+    expect(await send(CITIZEN, pin())).toEqual([TEXT.received]);
   });
 
   it('turns voice notes from unknown numbers away', async () => {

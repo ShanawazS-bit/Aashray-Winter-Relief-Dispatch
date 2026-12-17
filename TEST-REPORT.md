@@ -63,12 +63,13 @@ Other checks, run by hand:
 | D2 | High | The WhatsApp webhook returned 502 until every secret field was filled in, so Meta's verification step couldn't run first | Require only the generated `verifyToken`. An empty app secret still rejects every POST. | `whatsappCloud.test.ts` |
 | D3 | High | The web URL showed Amplify's placeholder page, because `cdk deploy` doesn't publish the PWA | Built and uploaded the PWA (Gotcha added) | Checked by hand |
 | D4 | High | A child-concern report whose photo showed no person was queued P2 instead of P0 | `escalate()` forces P0 for every safeguarding ticket | `flow.test.ts` (fails without the fix) |
+| D5 | High | Real WhatsApp test: after the greeting, any citizen message that wasn't a photo, pin, STATUS or CHILD got no reply. A shared location that arrived as an unreadable type (likely live location, which the Cloud API delivers as `unsupported`) left the reporter in silence. | Always reply with the next missing step; unreadable messages get "send your current location, not live location". Only the message type word is logged. | `whatsapp.test.ts` |
 
 ## Not tested, or not passing
 
 - **Bedrock triage:** removed (v3 tap triage), so nothing to test. Bedrock now only reads donor voice-note transcripts, which need real WhatsApp messages.
 - **Service worker:** wouldn't register in the embedded test browser. The server sends `sw.js` correctly; check it once in Chrome. Offline reports use IndexedDB, not the service worker.
-- **WhatsApp messages:** none sent or received yet. The secret has not been changed since it was created (checked from its metadata only), so the access token and app secret are still empty and every real message is refused at the signature check. That needs them typed into Secrets Manager and the webhook set in Meta.
+- **WhatsApp messages (real phone, 16:27–16:34 IST):** Meta to AWS works (signature checks pass) and AWS to WhatsApp works (greeting and photo replies delivered). A photo was downloaded and saved. The location pin never registered (D5); a full photo + pin to ticket run is still to be confirmed once D5 is deployed.
 - **Hindi text:** checked on screen in the browser; not reviewed by a native speaker.
 - **Staff screens:** the volunteer, coordinator and caretaker screens were covered through the API, not clicked through in a browser.
 - **Night rule:** runs in ST-05 only when the test happens between 10 PM and 6 AM IST. Unit tests cover it either way.
