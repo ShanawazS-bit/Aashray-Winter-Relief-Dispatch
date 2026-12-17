@@ -9,10 +9,11 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { log } from '../lib/log.js';
 import { reporterView, toReporterState } from '../lib/states.js';
-import { heardText, transcriptText, validateVoiceExtraction } from '../lib/voice.js';
+import { MIN_BOOK_AHEAD_MS } from '../lib/food.js';
+import { heardText, istClock, transcriptText, validateVoiceExtraction } from '../lib/voice.js';
 import { CHILD_WORDS, STATUS_WORDS, TEXT, type Inbound } from '../lib/whatsapp.js';
 import { HttpError } from './errors.js';
-import { phoneHash, postListing } from './food.js';
+import { markReady, phoneHash, postListing } from './food.js';
 import type { ChatSession, Deps } from './ports.js';
 import { rawKey, submitReport } from './report.js';
 
@@ -138,7 +139,7 @@ async function readVoice(deps: Deps, s: ChatSession, m: { id: string; mediaId: s
   if (transcript === undefined) return void replies.push(deps.config.webUrl ? `${TEXT.voiceFailed}\n${TEXT.listOnWeb(deps.config.webUrl)}` : TEXT.voiceFailed);
   if (!text) return void replies.push(TEXT.voiceUnclear);
   const pickups = await savedPickups(deps, s.donorId!);
-  const res = validateVoiceExtraction(await deps.listingModel.extract(text, pickups.map((p) => p.name)), pickups.length);
+  const res = validateVoiceExtraction(await deps.listingModel.extract(text, pickups.map((p) => p.name)), pickups.length, deps.clock.now());
   if (!res.ok) return void replies.push(TEXT.voiceUnclear);
   const p = res.value.pickupIndex === undefined ? undefined : pickups[res.value.pickupIndex];
   s.voice = { ...res.value, ...(p ? { pickupName: p.name, pickupLat: p.lat, pickupLng: p.lng } : {}) };
@@ -152,6 +153,8 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
     await readVoice(deps, s, m, replies);
     if (!s.voice) return; // the reply already says what went wrong
   }
+  // A photo while a booking waits (and no new listing is being drafted) is that booking's tray photo.
+  if (m.kind === 'image' && s.bookedId && !s.voice) return void replies.push(await readyFromChat(deps, s, m.mediaId));
   if (m.kind === 'image' && !(await savePhoto(deps, s, m.mediaId, replies))) return;
   if (m.kind === 'location') Object.assign(s, { lat: m.lat, lng: m.lng, pinName: m.pinName });
   if (m.kind === 'other') {
@@ -162,21 +165,25 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
   if (!s.voice) return void replies.push(deps.config.webUrl ? `${TEXT.needVoice}\n${TEXT.listOnWeb(deps.config.webUrl)}` : TEXT.needVoice);
   const lat = s.lat ?? s.voice.pickupLat;
   const lng = s.lng ?? s.voice.pickupLng;
+  // A booking that has come too close to its time is simply ready now (and needs the tray photo).
+  const readyAt = s.voice.readyAt !== undefined && s.voice.readyAt - now >= MIN_BOOK_AHEAD_MS ? s.voice.readyAt : undefined;
   const missing: string[] = [];
-  if (!s.photo) missing.push(TEXT.needTrayPhoto);
+  if (!s.photo && readyAt === undefined) missing.push(TEXT.needTrayPhoto);
   if (lat === undefined || lng === undefined) missing.push(TEXT.needPickupPin);
   if (missing.length) return void replies.push(missing.join(' '));
   if (m.kind === 'text') return; // everything is in: the listing was posted by the message that completed it
 
   const donor = await deps.repo.getVolunteer(s.donorId!);
   if (!donor || donor.kind !== 'donor' || !donor.approved) return void replies.push(TEXT.notApproved);
+  let res: Awaited<ReturnType<typeof postListing>>;
   try {
-    await postListing(deps, donor, s.draftId, {
+    res = await postListing(deps, donor, s.draftId, {
       packaging: s.voice.packaging,
       portions: s.voice.portions,
       pickupName: s.lat !== undefined ? (s.pinName ?? 'WhatsApp location pin') : s.voice.pickupName,
       lat,
       lng,
+      ...(readyAt !== undefined && { readyAt }),
     });
   } catch (e) {
     if (!(e instanceof HttpError) || e.status !== 422) throw e;
@@ -185,9 +192,32 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
     return void replies.push(TEXT.voiceUnclear);
   }
   s.lastTicketId = s.draftId;
-  log.info('whatsapp listing posted', { ticketId: s.draftId });
+  log.info('whatsapp listing posted', { ticketId: s.draftId, booked: readyAt !== undefined });
+  if (readyAt !== undefined) {
+    s.bookedId = s.draftId;
+    if (s.photo) await deps.images.delete(rawKey(s.draftId)); // a booking's photo comes when it is ready
+  }
   resetDraft(s);
-  replies.push(TEXT.listed);
+  replies.push(readyAt !== undefined ? TEXT.booked(istClock(readyAt), 'mealPointHeld' in res && res.mealPointHeld === true) : TEXT.listed);
+}
+
+/** The tray photo for a waiting booking: save it under the booking and mark it ready. */
+async function readyFromChat(deps: Deps, s: ChatSession, mediaId: string): Promise<string> {
+  const id = s.bookedId!;
+  if ((await deps.messenger.saveMedia(mediaId, rawKey(id))) !== 'image/jpeg') {
+    await deps.images.delete(rawKey(id));
+    return 'Please send it as a normal photo (JPEG).';
+  }
+  try {
+    await markReady(deps, { userId: s.donorId!, groups: ['donor'] }, id); // the linked number is the donor's sign-in here
+  } catch (e) {
+    if (!(e instanceof HttpError) || e.status >= 500) throw e;
+    delete s.bookedId;
+    return TEXT.bookingClosed;
+  }
+  delete s.bookedId;
+  log.info('whatsapp booking ready', { ticketId: id });
+  return TEXT.readySent;
 }
 
 /** One inbound message. Idempotent per message id; conditional writes settle races between messages. */

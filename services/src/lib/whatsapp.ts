@@ -91,7 +91,7 @@ export const TEXT = {
   registerDonor: (webUrl: string) => `To register as a food donor, sign up at ${webUrl}/donor`,
   donorGreeting: [
     'RaahatSetu food rescue. Send a voice note: how many portions, packed meals or bulk vessels,',
-    'and the pickup place. Then send a photo of the packed trays.',
+    'the pickup place, and when it is ready if that is later. Then send a photo of the packed trays (for later food, send it when packed).',
   ].join(' '),
   voiceUnclear: 'We could not understand that voice note. Please send it again, slowly, or list it in the app.',
   voiceFailed: 'We could not process that voice note. Please try again later.',
@@ -99,6 +99,10 @@ export const TEXT = {
   needVoice: 'Now send a voice note about the food.',
   needTrayPhoto: 'Send a photo of the packed trays.',
   needPickupPin: 'Share the pickup location pin (📎 > Location).',
+  booked: (at: string, held: boolean) =>
+    `Booked for ${at}.${held ? ' Space is held at a meal point.' : ''} When the food is packed, send a photo of the trays and we will find a volunteer. Nothing is sent before that.`,
+  readySent: 'Thanks, the food is marked ready. We are finding a volunteer and a place that can serve it.',
+  bookingClosed: 'That booking has already closed. Send a new voice note to list food.',
   listed: 'Listed. We are finding a volunteer and a place that can serve it. Keep the food safe until pickup.',
   notApproved: 'Your food donor account is waiting for coordinator approval.',
 } as const;

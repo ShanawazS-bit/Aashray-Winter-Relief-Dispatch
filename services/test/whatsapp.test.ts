@@ -5,6 +5,7 @@ import { makeMemoryDeps, ManualClock, type MemoryDeps } from '../src/adapters/me
 import type { Principal } from '../src/core/auth.js';
 import { route } from '../src/core/router.js';
 import { handleWhatsApp, MAX_MESSAGES_PER_HOUR } from '../src/core/whatsapp.js';
+import { PICKUP_WINDOW_MS } from '../src/lib/food.js';
 import { parseWhatsAppEvent, TEXT, type Inbound } from '../src/lib/whatsapp.js';
 
 const ist = (h: number) => Date.UTC(2026, 11, 17, h) - 5.5 * 3600_000;
@@ -200,6 +201,38 @@ describe('donor listings over WhatsApp', () => {
     expect((await send(DONOR_PHONE, text('hi')))[0]).toBe(TEXT.greeting);
     await registerPhone();
     expect((await send(DONOR_PHONE, text('hi again')))[0]).toBe(TEXT.donorGreeting);
+  });
+
+  it('books over WhatsApp: "ready at 22:00" books with no photo, and the tray photo later marks it ready', async () => {
+    await registerPhone();
+    await pastListing();
+    d.transcriber.text = 'chaalis packet, das baje raat, Ratu Road kitchen';
+    d.listingModel.output = heard({ readyTime: '22:00' });
+    const r1 = await send(DONOR_PHONE, voice());
+    expect(r1[1]).toContain('ready at 22:00');
+    expect(r1[2]).toMatch(/^Booked for 22:00\./);
+    const booked = ticketsNow().find((t) => t.status === 'booked')!;
+    expect(booked).toBeDefined();
+    expect(await d.images.exists(`raw/${booked.ticketId}.jpg`)).toBe(false);
+
+    clock.advance(8 * 3_600_000); // 22:00 IST: packed
+    expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.readySent]);
+    await d.workflow.lastRun;
+    expect((await d.repo.getTicket(booked.ticketId))!.status).not.toBe('booked');
+    expect(await d.images.exists(`raw/${booked.ticketId}.jpg`)).toBe(false); // blurred and the raw copy deleted
+  });
+
+  it('a tray photo after the booking closed says so, and lists nothing', async () => {
+    await registerPhone();
+    await pastListing();
+    d.transcriber.text = 'x';
+    d.listingModel.output = heard({ readyTime: '16:00' });
+    await send(DONOR_PHONE, voice());
+    clock.advance(2 * 3_600_000 + PICKUP_WINDOW_MS);
+    await d.timers.runDue(clock.now());
+    const n = ticketsNow().length;
+    expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.bookingClosed]);
+    expect(ticketsNow()).toHaveLength(n);
   });
 
   it('answers a registered donor\'s plain text with the next step, and text never posts a listing (found live)', async () => {

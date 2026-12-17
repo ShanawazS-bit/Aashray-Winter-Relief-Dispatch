@@ -134,6 +134,8 @@ export interface ChatSession {
   /** Donors: what the voice note said, and the saved pickup point it matched. */
   voice?: VoiceDraft & { pickupName?: string; pickupLat?: number; pickupLng?: number };
   lastTicketId?: string;
+  /** Donors: a booking waiting for its tray photo (the photo marks it ready). */
+  bookedId?: string;
   updatedAt: number;
 }
 
