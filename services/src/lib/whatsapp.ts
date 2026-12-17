@@ -88,7 +88,7 @@ export const TEXT = {
   unsupported: 'We could not read that. Please share your current location (📎 > Location > Send your current location), not live location, or send a normal photo.',
   slowDown: 'Too many messages. Please wait a little. In an emergency call 112.',
   voiceForDonors: 'Voice notes are for registered food donors. To report someone, send a photo and your location pin.',
-  registerDonor: (webUrl: string) => `To register as a food donor, sign up at ${webUrl}/staff`,
+  registerDonor: (webUrl: string) => `To register as a food donor, sign up at ${webUrl}/donor`,
   donorGreeting: [
     'RaahatSetu food rescue. Send a voice note: how many portions, packed meals or bulk vessels,',
     'and the pickup place. Then send a photo of the packed trays.',

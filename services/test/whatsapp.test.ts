@@ -132,7 +132,7 @@ describe('citizen reports over WhatsApp', () => {
   });
 
   it('turns voice notes from unknown numbers away', async () => {
-    expect(await send(CITIZEN, { kind: 'audio', mediaId: 'voice1' })).toEqual([TEXT.greeting, `${TEXT.voiceForDonors}\nTo register as a food donor, sign up at http://localhost:5173/staff`]);
+    expect(await send(CITIZEN, { kind: 'audio', mediaId: 'voice1' })).toEqual([TEXT.greeting, `${TEXT.voiceForDonors}\nTo register as a food donor, sign up at http://localhost:5173/donor`]);
   });
 });
 
