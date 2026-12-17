@@ -1,69 +1,280 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { api, ApiError } from '../lib/api';
+import { CitizenMenuSheet, VolunteerLoginModal } from '../components/LoginModal';
+import {
+  BottomNav,
+  BrutalButton,
+  BrutalCard,
+  BrutalSkeleton,
+  BrutalToast,
+  CheckIcon,
+  DemoBanner,
+  HeartIcon,
+  MobileShell,
+  SectionHeaderBox,
+  TopBar,
+} from '../components/ui';
+import { getReportStatus, type ReportStatusView } from '../lib/api';
+import { findDemoDonation } from '../lib/donations';
+import { useI18n } from '../lib/i18n';
 import { findMyReport, flushQueue, isPending } from '../lib/reports';
-import { LangToggle, useT } from '../lib/i18n';
-import { EmergencyBanner } from './Report';
+import { usePoll } from '../lib/usePoll';
 
-interface View {
-  state: 'Received' | 'Assigned' | 'Resolved';
-  message: string;
-  emergencyNumber: string;
-}
-
-const STEPS: View['state'][] = ['Received', 'Assigned', 'Resolved'];
+const STEPS: ReportStatusView['state'][] = ['Received', 'Assigned', 'Resolved'];
 
 export default function Status() {
   const { reportId = '' } = useParams();
-  const [view, setView] = useState<View | null>(null);
-  const [pending, setPending] = useState(false);
-  const [missing, setMissing] = useState(false);
-  const mine = findMyReport(reportId);
-  const t = useT();
+  const { t } = useI18n();
 
-  useEffect(() => {
-    let stop = false;
-    async function poll() {
-      if (!mine) return setMissing(true);
+  const isDemo = reportId.startsWith('demo-');
+  const demoDonation = isDemo ? findDemoDonation(reportId) : undefined;
+  const mine = !isDemo ? findMyReport(reportId) : undefined;
+
+  const [pendingOffline, setPendingOffline] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [loginOpen, setLoginOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const poll = usePoll<ReportStatusView | null>(
+    async () => {
+      if (isDemo || !mine) return null;
       const p = await isPending(reportId);
-      setPending(p);
+      setPendingOffline(p);
       if (p) {
         void flushQueue();
-        return;
+        return null;
       }
-      try {
-        const v = await api<View>('GET', `/reports/${reportId}/status`, undefined, { auth: false, headers: { 'x-status-token': mine.statusToken } });
-        if (!stop) setView(v);
-      } catch (e) {
-        if (e instanceof ApiError && e.status === 404) setMissing(true);
-      }
-    }
-    void poll();
-    const t = setInterval(poll, 10_000);
-    return () => {
-      stop = true;
-      clearInterval(t);
-    };
-  }, [reportId, mine]);
+      return getReportStatus(reportId, mine.statusToken);
+    },
+    10_000,
+    [reportId, isDemo, mine?.statusToken],
+  );
 
-  const idx = view ? STEPS.indexOf(view.state) : -1;
+  const currentState: ReportStatusView['state'] | null = isDemo
+    ? (demoDonation?.status ?? 'Resolved')
+    : (poll.data?.state ?? (pendingOffline ? 'Received' : null));
+
+  const activeStepIdx = currentState ? STEPS.indexOf(currentState) : -1;
+
+  const summaryMessage = isDemo
+    ? `${demoDonation?.fullName ?? 'Rahul S.'}'s ${
+        demoDonation?.item === 'meal' ? 'sponsored meal' : 'blanket'
+      } reached a shelter in ${demoDonation?.shelterLabel ?? 'Salt Lake'}.`
+    : (poll.data?.message ?? 'Report logged. If others nearby have already reported, your update boosts priority.');
+
+  async function shareImpact() {
+    const shareText = `Ashray Winter Relief: ${summaryMessage}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Ashray Winter Relief', text: shareText });
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(shareText);
+        setToast('Impact summary copied to clipboard!');
+      } else {
+        setToast(shareText);
+      }
+    } catch {
+      /* user cancelled share dialog */
+    }
+  }
+
   return (
-    <main className="page">
-      <EmergencyBanner />
-      <LangToggle />
-      <h1>{t('Your report')}</h1>
-      {missing && !pending && <p className="error">{t('We could not find this report on this device.')}</p>}
-      {pending && <p className="warn">{t('Saved on your phone. It will send automatically when you are back online.')}</p>}
-      <ol className="steps">
-        {STEPS.map((s, i) => (
-          <li key={s} className={i <= idx ? 'done' : ''}>
-            {t(s)}
-          </li>
-        ))}
-      </ol>
-      {view && <p className="lead">{t(view.message)}</p>}
-      <p className="hint">{t('You will not see who is helping or where. That keeps everyone safe.')}</p>
-      <Link to="/">{t('Back')}</Link>
-    </main>
+    <MobileShell hasBottomNav>
+      <TopBar mode="citizen" onLoginClick={() => setLoginOpen(true)} onMenuClick={() => setMenuOpen(true)} />
+      <DemoBanner showRoleSwitcher={false} />
+      <BrutalToast message={toast} tone="success" onDismiss={() => setToast(null)} />
+
+      <main style={{ padding: '12px 16px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <SectionHeaderBox>{t('Status & Proof')}</SectionHeaderBox>
+
+        {!isDemo && !mine && (
+          <BrutalCard style={{ textAlign: 'center' }}>
+            <p className="error" style={{ marginTop: 0 }}>
+              {t('We could not find this report on this device.')}
+            </p>
+            <Link to="/track" className="nb-btn nb-btn--secondary">
+              {t('Back')}
+            </Link>
+          </BrutalCard>
+        )}
+
+        {(isDemo || mine) && (
+          <>
+            {pendingOffline && (
+              <BrutalCard style={{ background: '#F6E6C2', padding: '10px 12px' }}>
+                <p style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
+                  {t('Saved on your phone. It will send automatically when you are back online.')}
+                </p>
+              </BrutalCard>
+            )}
+
+            {poll.error && !pendingOffline && (
+              <BrutalCard style={{ background: '#FDE8E4', borderColor: 'var(--bg-terracotta)', padding: '10px 12px' }}>
+                <p className="error" style={{ margin: 0, fontSize: 13 }}>
+                  {poll.error}
+                </p>
+              </BrutalCard>
+            )}
+
+            {/* 3-Node Emerald Horizontal Progress Stepper */}
+            <BrutalCard style={{ padding: '14px 12px' }}>
+              <div
+                role="list"
+                aria-label="Report progress"
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 1fr',
+                  alignItems: 'center',
+                  position: 'relative',
+                  padding: '2px 0',
+                }}
+              >
+                {/* Connecting track */}
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    top: 16,
+                    left: '16.6%',
+                    right: '16.6%',
+                    height: 6,
+                    background: '#D5CCB9',
+                    border: '1.5px solid #0D0D0D',
+                    zIndex: 0,
+                  }}
+                >
+                  <div
+                    style={{
+                      height: '100%',
+                      width: activeStepIdx <= 0 ? '0%' : activeStepIdx === 1 ? '50%' : '100%',
+                      background: 'var(--accent-emerald)',
+                      transition: 'width 200ms ease',
+                    }}
+                  />
+                </div>
+
+                {STEPS.map((s, i) => {
+                  const done = i <= activeStepIdx;
+                  return (
+                    <div
+                      key={s}
+                      role="listitem"
+                      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, zIndex: 1 }}
+                    >
+                      <div
+                        style={{
+                          width: 28,
+                          height: 28,
+                          borderRadius: '9999px',
+                          border: '2px solid #0D0D0D',
+                          background: done ? 'var(--accent-emerald)' : 'var(--surface-cream)',
+                          color: '#FFFFFF',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        {done && <CheckIcon size={15} />}
+                      </div>
+                      <span style={{ fontSize: 12, fontWeight: 800, color: '#0D0D0D' }}>{t(s)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </BrutalCard>
+
+            {!isDemo && !poll.data && !pendingOffline && !poll.error && <BrutalSkeleton height={84} />}
+
+            {/* PROOF OF DELIVERY Card */}
+            <BrutalCard style={{ padding: '14px' }}>
+              <div className="nb-eyebrow" style={{ color: '#0D0D0D', marginBottom: 8 }}>
+                {t('PROOF OF DELIVERY')}
+              </div>
+
+              <div
+                style={{
+                  position: 'relative',
+                  height: 112,
+                  borderRadius: 10,
+                  border: '2px solid #0D0D0D',
+                  overflow: 'hidden',
+                  background:
+                    currentState === 'Resolved'
+                      ? 'linear-gradient(135deg, #8B5E3C 0%, #C89B54 45%, #524C44 100%)'
+                      : 'linear-gradient(135deg, #D5CCB9 0%, #B8B0A0 100%)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 12,
+                }}
+              >
+                <div
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    backdropFilter: 'blur(8px)',
+                    background: 'rgba(247, 243, 233, 0.25)',
+                  }}
+                />
+                <span
+                  className="nb-pill"
+                  style={{
+                    position: 'relative',
+                    zIndex: 1,
+                    background: 'rgba(247, 243, 233, 0.94)',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    padding: '5px 12px',
+                  }}
+                >
+                  {currentState === 'Resolved'
+                    ? `✓ ${t('Delivered • Photo Blurred for Privacy')}`
+                    : t('Protected by Privacy Blur • Pending Delivery')}
+                </span>
+              </div>
+
+              <p className="nb-muted" style={{ margin: '8px 0 0', fontWeight: 600 }}>
+                {isDemo
+                  ? `${demoDonation?.shelterLabel ?? 'Salt Lake Shelter'} • Verified by Volunteer`
+                  : t(poll.data?.message ?? 'You will not see who is helping or where. That keeps everyone safe.')}
+              </p>
+            </BrutalCard>
+
+            {/* POINTS & BADGES Card */}
+            <BrutalCard style={{ padding: '12px 14px' }}>
+              <div className="nb-eyebrow" style={{ color: '#0D0D0D', marginBottom: 6 }}>
+                {t('POINTS & BADGES')}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14.5, fontWeight: 800 }}>
+                <span aria-hidden="true">🏅</span>
+                <span>
+                  {isDemo ? '+20 pts • First Warm Night' : '+10 pts • Winter Watch Responder'}
+                </span>
+              </div>
+            </BrutalCard>
+
+            {/* SHARE MY IMPACT Button */}
+            <BrutalButton variant="primary" fullWidth onClick={() => void shareImpact()} style={{ fontSize: 15 }}>
+              {t('SHARE MY IMPACT')}
+            </BrutalButton>
+
+            {/* Dashed Impact Summary Box */}
+            <BrutalCard variant="dashed" style={{ padding: '12px 14px', display: 'flex', alignItems: 'center', gap: 10, background: 'rgba(247, 243, 233, 0.94)' }}>
+              <HeartIcon size={18} style={{ flexShrink: 0, color: '#0D0D0D' }} />
+              <p style={{ margin: 0, fontSize: 13, fontWeight: 600, color: '#524C44' }}>
+                {isDemo
+                  ? `${demoDonation?.fullName ?? 'Rahul S.'} blanket reached a shelter in ${demoDonation?.shelterLabel ?? 'Salt Lake'}.`
+                  : t(summaryMessage)}
+              </p>
+            </BrutalCard>
+          </>
+        )}
+      </main>
+
+      <BottomNav mode="citizen" activeId="track" />
+      <VolunteerLoginModal open={loginOpen} onClose={() => setLoginOpen(false)} />
+      <CitizenMenuSheet open={menuOpen} onClose={() => setMenuOpen(false)} onOpenLogin={() => setLoginOpen(true)} />
+    </MobileShell>
   );
 }

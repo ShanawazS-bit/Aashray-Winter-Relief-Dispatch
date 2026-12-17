@@ -1,8 +1,9 @@
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 
 /**
- * English / Hindi for the citizen pages (from Aashray v3). Static text only, no translation service.
+ * English / Hindi for citizen & volunteer chrome. Static text only, no translation service.
  * Keyed by the English text, so a string without a Hindi entry falls back to English.
+ * Never use Devanagari digits (0-9 only) so tel: numbers and codes stay readable.
  */
 export type Lang = 'en' | 'hi';
 const KEY = 'wrd.lang';
@@ -44,7 +45,135 @@ export function useT() {
   return (en: string) => translate(lang, en);
 }
 
+interface I18nContextValue {
+  lang: Lang;
+  setLang: (lang: Lang) => void;
+  toggleLang: () => void;
+  t: (en: string) => string;
+}
+
+const I18nContext = createContext<I18nContextValue | null>(null);
+
+export function I18nProvider({ children }: { children: ReactNode }) {
+  const lang = useLang();
+  const value = useMemo<I18nContextValue>(
+    () => ({
+      lang,
+      setLang,
+      toggleLang: () => setLang(lang === 'en' ? 'hi' : 'en'),
+      t: (en: string) => translate(lang, en),
+    }),
+    [lang],
+  );
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+}
+
+export function useI18n(): I18nContextValue {
+  const ctx = useContext(I18nContext);
+  const lang = useLang();
+  return (
+    ctx ?? {
+      lang,
+      setLang,
+      toggleLang: () => setLang(lang === 'en' ? 'hi' : 'en'),
+      t: (en: string) => translate(lang, en),
+    }
+  );
+}
+
 export const HI: Record<string, string> = {
+  // Navigation & Chrome
+  Home: 'होम',
+  Map: 'नक्शा',
+  Track: 'ट्रैक',
+  Helplines: 'हेल्पलाइन',
+  Alerts: 'अलर्ट',
+  Active: 'सक्रिय',
+  Shelters: 'रैन बसेरे',
+  Trusted: 'स्वीकृत',
+  'Volunteer Login': 'वॉलिंटियर लॉगिन',
+  'Sign out': 'साइन आउट',
+  'ON-DUTY': 'ड्यूटी पर',
+  'BUDDY TEAM': 'साथी टीम',
+  'DEV MODE': 'डेव मोड',
+  'Role:': 'भूमिका:',
+  'Report Someone in the Cold': 'ठंड में बाहर किसी की रिपोर्ट करें',
+  'Answer 4 quick taps': '4 आसान सवालों के जवाब दें',
+  'Automatic GPS': 'अपने-आप GPS लोकेशन',
+  '412 blankets delivered this week': 'इस सप्ताह 412 कंबल पहुँचाए गए',
+  '24 shelters active': '24 रैन बसेरे सक्रिय',
+  'Donate Blanket / Clothes': 'कंबल / कपड़े दान करें',
+  'Sponsor a Meal': 'भोजन प्रायोजित करें',
+  'Breakfast / Lunch / Dinner': 'नाश्ता / दोपहर / रात का भोजन',
+  'Report Leftover Wedding Food': 'बचा हुआ भोजन साझा करें',
+  'Slots for volunteer pickup': 'स्वयंसेवक पिकअप के लिए स्लॉट',
+  'Shelters & Wishlist': 'रैन बसेरे और ज़रूरतें',
+  'Live bed counts & drop-offs': 'बेड संख्या और ड्रॉप-ऑफ़ स्थान',
+  'Donor Leaderboard (Opt-In)': 'दानदाता लीडरबोर्ड (स्वैच्छिक)',
+  'View All →': 'सभी देखें →',
+  'Not an emergency service. Tap Helplines for medical or child emergencies.':
+    'यह आपातकालीन सेवा नहीं है। मेडिकल या बाल आपातकाल के लिए हेल्पलाइन टैप करें।',
+  'Demo mode — fake data & mock OTP. No AI makes decisions.':
+    'डेमो मोड — नकली डेटा और मॉक OTP। कोई AI निर्णय नहीं लेता।',
+  'Emergency (Police / Fire / Ambulance)': 'आपातकालीन (पुलिस / दमकल / एम्बुलेंस)',
+  "Women's Helpline": 'महिला हेल्पलाइन',
+  Medical: 'चिकित्सा सहायता',
+  'Signed in': 'साइन इन है',
+  // 3-Step Report Sheet
+  'STEP 1 OF 3 • CAPTURE SITUATION': 'चरण 1 / 3 • स्थिति कैप्चर करें',
+  'STEP 2 OF 3 • QUICK TAPS': 'चरण 2 / 3 • त्वरित विवरण',
+  'STEP 3 OF 3 • CONFIRMATION': 'चरण 3 / 3 • पुष्टि',
+  'Tap the shutter or gallery icon below to capture': 'फ़ोटो लेने के लिए नीचे कैमरा या गैलरी टैप करें',
+  'GPS UNAVAILABLE — TAP RETRY': 'GPS उपलब्ध नहीं — पुनः प्रयास करें',
+  'LOCATING GPS…': 'GPS खोजा जा रहा है…',
+  'GPS blocked on this device.': 'इस डिवाइस पर GPS बंद है।',
+  'Use Demo GPS (Kolkata)': 'डेमो GPS उपयोग करें (कोलकाता)',
+  'Photograph the surroundings or blankets, not faces.': 'चेहरों की नहीं, आसपास की जगह या कंबल की फ़ोटो लें।',
+  'Choose from gallery': 'गैलरी से चुनें',
+  'NEXT: QUICK TAPS →': 'आगे: त्वरित विवरण →',
+  'QUICK SITUATIONAL TAPS:': 'त्वरित स्थिति विवरण:',
+  'People Count:': 'लोगों की संख्या:',
+  'Children / Elderly': 'बच्चे / बुज़ुर्ग',
+  'No Cover': 'कंबल नहीं',
+  'Wet Clothes': 'गीले कपड़े',
+  'Appears Unresponsive': 'कोई प्रतिक्रिया नहीं दे रहा',
+  'Landmark note... (e.g. near bus shelter, corner shop)': 'पहचान की जगह... (जैसे बस शेल्टर, कोने की दुकान के पास)',
+  'Children / in danger?': 'बच्चे / खतरे में?',
+  'SUBMIT REPORT →': 'रिपोर्ट भेजें →',
+  RECEIVED: 'प्राप्त हुआ',
+  'EMERGENCY HELPLINES': 'आपातकालीन हेल्पलाइन',
+  Police: 'पुलिस',
+  'Status:': 'स्थिति:',
+  'Received & Deduplicating • Pending Dispatch': 'प्राप्त और सत्यापित • डिस्पैच की प्रतीक्षा में',
+  'TRACK MY REPORT →': 'मेरी रिपोर्ट ट्रैक करें →',
+  // Support Winter Relief, Track & Status
+  'blankets delivered this week': 'कंबल इस सप्ताह पहुँचाए गए',
+  'Support Winter Relief': 'शीतकालीन सहायता दान करें',
+  'FULL NAME': 'पूरा नाम',
+  'PHONE NUMBER': 'फ़ोन नंबर',
+  'DONATE ITEM': 'दान वस्तु चुनें',
+  'Blanket / Clothes': 'कंबल / कपड़े',
+  'Quantity:': 'मात्रा:',
+  'Warm Blankets': 'गर्म कंबल',
+  'Sponsored Meals': 'प्रायोजित भोजन',
+  'Name is remembered for future tracking.': 'भविष्य की ट्रैकिंग के लिए नाम याद रखा जाता है।',
+  'SUBMIT DONATION': 'दान सबमिट करें',
+  'Every donation matched directly to shelter needs': 'प्रत्येक दान सीधे रैन बसेरे की ज़रूरत से जोड़ा जाता है',
+  'Track My Donation': 'मेरा दान ट्रैक करें',
+  VERIFICATION: 'सत्यापन',
+  'Enter Mock OTP': 'मॉक OTP दर्ज करें',
+  'Any code works • Demo mode': 'कोई भी कोड काम करता है • डेमो मोड',
+  VERIFY: 'सत्यापित करें',
+  'Demo mode — No real SMS sent': 'डेमो मोड — कोई वास्तविक SMS नहीं भेजा गया',
+  'Status & Proof': 'स्थिति और प्रमाण',
+  'PROOF OF DELIVERY': 'डिलीवरी का प्रमाण',
+  'Delivered • Photo Blurred for Privacy': 'पहुँचाया गया • गोपनीयता के लिए फ़ोटो धुंधली है',
+  'Protected by Privacy Blur • Pending Delivery': 'गोपनीयता धुंधलेपन से सुरक्षित • डिलीवरी लंबित',
+  'POINTS & BADGES': 'अंक और बैज',
+  'SHARE MY IMPACT': 'मेरा योगदान साझा करें',
+  'DEMO DONATIONS': 'डेमो दान',
+  View: 'देखें',
+  'No citizen reports saved on this device yet.': 'इस डिवाइस पर अभी कोई नागरिक रिपोर्ट सेव नहीं है।',
   // Emergency banner
   Call: 'कॉल करें',
   'If someone is unresponsive, injured or in danger, call now. This app is not an emergency service.':
@@ -110,11 +239,17 @@ export const HI: Record<string, string> = {
 };
 
 /** The switch shows the other language in its own script. */
-export function LangToggle() {
-  const lang = useLang();
+export function LangToggle({ className = 'nb-pill' }: { className?: string }) {
+  const { lang, toggleLang } = useI18n();
   return (
-    <button type="button" className="secondary lang" lang={lang === 'en' ? 'hi' : 'en'} aria-label={lang === 'en' ? 'हिन्दी में देखें' : 'View in English'} onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}>
-      {lang === 'en' ? 'हिन्दी' : 'English'}
+    <button
+      type="button"
+      className={className}
+      lang={lang === 'en' ? 'hi' : 'en'}
+      aria-label={lang === 'en' ? 'हिन्दी में देखें' : 'View in English'}
+      onClick={toggleLang}
+    >
+      {lang === 'en' ? 'EN / हिं' : 'हिं / EN'}
     </button>
   );
 }

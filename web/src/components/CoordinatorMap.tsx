@@ -1,83 +1,204 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import maplibregl from 'maplibre-gl';
-import { useEffect, useRef } from 'react';
-import type { BBox } from '../lib/near';
+import { useEffect, useRef, useState } from 'react';
+import { clampBBox, type BBox } from '../lib/near';
 
 export interface Pin {
   id: string;
   lat: number;
   lng: number;
   kind: 'ticket' | 'p0' | 'shelter' | 'blankets' | 'meals';
-  label: string;
+  title: string;
+  subtitle?: string;
 }
 
 const KEY = import.meta.env.VITE_LOCATION_API_KEY as string | undefined;
 const REGION = (import.meta.env.VITE_LOCATION_REGION as string | undefined) ?? 'ap-southeast-2';
-const COLORS: Record<Pin['kind'], string> = { ticket: '#c2410c', p0: '#b91c1c', shelter: '#1d4ed8', blankets: '#047857', meals: '#7c3aed' };
+
+const OSM_WARM_STYLE: maplibregl.StyleSpecification = {
+  version: 8,
+  sources: {
+    osm: {
+      type: 'raster',
+      tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+      tileSize: 256,
+      attribution: '© OpenStreetMap contributors',
+    },
+  },
+  layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm' }],
+};
+
+export interface CoordinatorMapProps {
+  pins: Pin[];
+  onSelect: (id: string) => void;
+  onViewport?: (b: BBox) => void;
+  center?: [number, number];
+  recenterSignal?: number;
+  height?: number;
+}
 
 /**
- * Coordinators only. Amazon Location style with India's political view. Reports its viewport
- * on every move, so the page fetches only what is in view.
+ * Interactive warm-paper slippy map using MapLibre GL (Amazon Location when key is configured,
+ * OSM raster fallback otherwise) with neo-brutalist #14533C pickup pins and #C24833 shelter pins.
  */
-export default function CoordinatorMap({ pins, onSelect, onViewport }: { pins: Pin[]; onSelect: (id: string) => void; onViewport?: (b: BBox) => void }) {
+export default function CoordinatorMap({
+  pins,
+  onSelect,
+  onViewport,
+  center = [85.3096, 23.3441],
+  recenterSignal = 0,
+  height = 380,
+}: CoordinatorMapProps) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | null>(null);
   const markers = useRef<maplibregl.Marker[]>([]);
+  const [webglFailed, setWebglFailed] = useState(false);
 
   useEffect(() => {
-    if (!KEY || !el.current) return;
-    map.current = new maplibregl.Map({
-      container: el.current,
-      style: `https://maps.geo.${REGION}.amazonaws.com/v2/styles/Standard/descriptor?key=${encodeURIComponent(KEY)}&political-view=IND`,
-      center: [85.3096, 23.3441],
-      zoom: 11,
-    });
-    map.current.addControl(new maplibregl.NavigationControl(), 'top-right');
-    const report = () => {
-      const b = map.current?.getBounds();
-      if (b) onViewport?.({ minLat: b.getSouth(), minLng: b.getWest(), maxLat: b.getNorth(), maxLng: b.getEast() });
-    };
-    map.current.on('load', report);
-    map.current.on('moveend', report);
-    return () => map.current?.remove();
-  }, []); // the map is created once
+    if (!el.current) return;
+    try {
+      const style = KEY
+        ? `https://maps.geo.${REGION}.amazonaws.com/v2/styles/Standard/descriptor?key=${encodeURIComponent(KEY)}&political-view=IND`
+        : OSM_WARM_STYLE;
+
+      const m = new maplibregl.Map({
+        container: el.current,
+        style,
+        center,
+        zoom: 12,
+        minZoom: 9.5,
+      });
+      map.current = m;
+      m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+
+      const report = () => {
+        const b = m.getBounds();
+        if (b) {
+          onViewport?.(
+            clampBBox({
+              minLat: b.getSouth(),
+              minLng: b.getWest(),
+              maxLat: b.getNorth(),
+              maxLng: b.getEast(),
+            }),
+          );
+        }
+      };
+      m.on('load', report);
+      m.on('moveend', report);
+      m.on('error', () => {
+        /* tile/network errors shouldn't crash map container */
+      });
+
+      return () => {
+        m.remove();
+        map.current = null;
+      };
+    } catch {
+      setWebglFailed(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (map.current && recenterSignal > 0) {
+      map.current.flyTo({ center, zoom: 12.5 });
+    }
+  }, [recenterSignal, center]);
 
   useEffect(() => {
     if (!map.current) return;
     markers.current.forEach((m) => m.remove());
     markers.current = pins.map((p) => {
-      const dot = document.createElement('button');
-      dot.className = `pin pin-${p.kind}`;
-      dot.style.background = COLORS[p.kind];
-      dot.title = p.label;
-      dot.onclick = () => onSelect(p.id);
-      return new maplibregl.Marker({ element: dot }).setLngLat([p.lng, p.lat]).addTo(map.current!);
+      const isShelter = p.kind === 'shelter' || p.kind === 'blankets' || p.kind === 'meals';
+      const pinColor = isShelter ? '#C24833' : '#14533C';
+
+      const wrap = document.createElement('button');
+      wrap.type = 'button';
+      wrap.style.cssText =
+        'display:flex;align-items:flex-start;gap:4px;background:transparent;border:0;box-shadow:none;padding:0;margin:0;cursor:pointer;text-align:left;';
+      wrap.onclick = () => onSelect(p.id);
+
+      const dot = document.createElement('span');
+      dot.style.cssText = `width:22px;height:22px;border-radius:9999px;background:${pinColor};border:2px solid #0D0D0D;box-shadow:2px 2px 0 #0D0D0D;display:inline-flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:11px;font-weight:800;flex-shrink:0;`;
+      dot.textContent = p.kind === 'p0' ? '!' : isShelter ? '⌂' : '•';
+
+      const card = document.createElement('span');
+      card.style.cssText =
+        'background:#EDDBBB;border:2px solid #0D0D0D;border-radius:8px;box-shadow:2px 2px 0 #0D0D0D;padding:3px 7px;color:#0D0D0D;line-height:1.15;max-width:130px;';
+
+      const title = document.createElement('span');
+      title.style.cssText = 'display:block;font-size:10.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+      title.textContent = p.title;
+      card.appendChild(title);
+
+      if (p.subtitle) {
+        const sub = document.createElement('span');
+        sub.style.cssText = 'display:block;font-size:9.5px;font-weight:600;color:#524C44;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
+        sub.textContent = p.subtitle;
+        card.appendChild(sub);
+      }
+
+      wrap.appendChild(dot);
+      wrap.appendChild(card);
+
+      return new maplibregl.Marker({ element: wrap, anchor: 'left' }).setLngLat([p.lng, p.lat]).addTo(map.current!);
     });
   }, [pins, onSelect]);
 
-  if (!KEY) return <Schematic pins={pins} onSelect={onSelect} />;
-  return <div ref={el} className="map" />;
+  if (webglFailed) {
+    return <FallbackSchematic pins={pins} onSelect={onSelect} height={height} />;
+  }
+
+  return (
+    <div
+      ref={el}
+      className="map nb-map-tiles"
+      style={{ height, borderRadius: 12, border: '2px solid #0D0D0D', overflow: 'hidden', background: '#E9E0CE' }}
+    />
+  );
 }
 
-/** Fallback when no Location API key is configured (local dev): relative positions only, no basemap. */
-function Schematic({ pins, onSelect }: { pins: Pin[]; onSelect: (id: string) => void }) {
-  if (pins.length === 0) return null;
-  const lats = pins.map((p) => p.lat);
-  const lngs = pins.map((p) => p.lng);
+function FallbackSchematic({ pins, onSelect, height }: { pins: Pin[]; onSelect: (id: string) => void; height: number }) {
+  const lats = pins.length ? pins.map((p) => p.lat) : [23.32, 23.4];
+  const lngs = pins.length ? pins.map((p) => p.lng) : [85.29, 85.36];
   const [minLat, maxLat, minLng, maxLng] = [Math.min(...lats), Math.max(...lats), Math.min(...lngs), Math.max(...lngs)];
-  const pad = 0.01;
+  const pad = 0.015;
   const x = (lng: number) => ((lng - minLng + pad) / (maxLng - minLng + 2 * pad)) * 100;
   const y = (lat: number) => 100 - ((lat - minLat + pad) / (maxLat - minLat + 2 * pad)) * 100;
+
   return (
-    <figure className="schematic">
-      <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Schematic map of tickets and supply">
-        {pins.map((p) => (
-          <circle key={p.id} cx={x(p.lng)} cy={y(p.lat)} r={p.kind === 'shelter' || p.kind === 'blankets' ? 1.6 : 2.2} fill={COLORS[p.kind]} onClick={() => onSelect(p.id)}>
-            <title>{p.label}</title>
-          </circle>
-        ))}
+    <div
+      style={{
+        position: 'relative',
+        height,
+        borderRadius: 12,
+        border: '2px solid #0D0D0D',
+        overflow: 'hidden',
+        background: '#E8DFCC',
+      }}
+    >
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" width="100%" height="100%" role="img" aria-label="Map of pickups and shelters">
+        <path d="M0 20 L100 14 M0 55 L100 65 M22 0 L30 100 M74 0 L68 100" stroke="#CFC4AE" strokeWidth="1.8" />
+        <path d="M0 38 L100 35 M48 0 L52 100" stroke="#EDDBBB" strokeWidth="2.8" />
+        {pins.map((p) => {
+          const isShelter = p.kind === 'shelter' || p.kind === 'blankets' || p.kind === 'meals';
+          return (
+            <circle
+              key={p.id}
+              cx={x(p.lng)}
+              cy={y(p.lat)}
+              r={2.8}
+              fill={isShelter ? '#C24833' : '#14533C'}
+              stroke="#0D0D0D"
+              strokeWidth="0.6"
+              style={{ cursor: 'pointer' }}
+              onClick={() => onSelect(p.id)}
+            >
+              <title>{`${p.title}${p.subtitle ? ` (${p.subtitle})` : ''}`}</title>
+            </circle>
+          );
+        })}
       </svg>
-      <figcaption>Schematic view (no map key set). Red: tickets, blue: shelters, green: blanket depots.</figcaption>
-    </figure>
+    </div>
   );
 }
