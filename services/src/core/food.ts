@@ -12,6 +12,7 @@ import { toReporterState } from '../lib/states.js';
 import { requireGroup, type Principal } from './auth.js';
 import { HttpError } from './errors.js';
 import type { Deps, Ticket, Volunteer } from './ports.js';
+import { rankForTicket } from './rank.js';
 import { rawKey } from './report.js';
 
 /** Indian mobile numbers in E.164. */
@@ -133,7 +134,7 @@ export async function postListing(deps: Deps, donor: Volunteer, id: string, body
   if (!created) throw new HttpError(409, 'LISTING_EXISTS');
   if (!booked) await deps.workflow.start(id, 0, false);
   log.info(booked ? 'food booked' : 'food listed', { ticketId: id, count: food.portions });
-  return listed(ticket);
+  return listed(booked ? ((await holdMealPoint(deps, ticket, now)) ?? ticket) : ticket);
 }
 
 export const bookingTimerName = (id: string) => `book-${id}`;
@@ -141,8 +142,31 @@ export const bookingTimerName = (id: string) => `book-${id}`;
 /** The night rule is applied at dispatch; telling the donor up front avoids a surprise. */
 const listed = (t: Ticket) => ({
   listingId: t.ticketId,
-  ...(t.status === 'booked' && t.food && { readyAt: t.food.readyAt, nightPickup: isNightRun(t.food.readyAt, t.food.readyAt) }),
+  ...(t.status === 'booked' && t.food && { readyAt: t.food.readyAt, nightPickup: isNightRun(t.food.readyAt, t.food.readyAt), mealPointHeld: !!t.supplyHold }),
 });
+
+/**
+ * Hold space at the best meal point for a booking until its deadline, with the same ranking as
+ * matching (code, Cedar, travel). No place now is not an error: matching tries again when it is ready.
+ */
+async function holdMealPoint(deps: Deps, t: Ticket, now: number): Promise<Ticket | undefined> {
+  let ranked: Awaited<ReturnType<typeof rankForTicket>>;
+  try {
+    ranked = await rankForTicket(deps, t, now);
+  } catch (e) {
+    log.warn('booking hold skipped', { ticketId: t.ticketId, reason: (e as Error).message });
+    return undefined;
+  }
+  for (const c of ranked) {
+    if (!(await deps.repo.holdSupply(c.item.itemId, t.ticketId, c.quantity, t.food!.safeUntil))) continue;
+    const supplyHold = { itemId: c.item.itemId, type: c.item.type, name: c.item.name, quantity: c.quantity, lat: c.item.lat, lng: c.item.lng, needsReconfirm: c.needsReconfirm };
+    const updated = await deps.repo.updateIfVersion(t.ticketId, t.version, { supplyHold }, now);
+    if (updated) return updated;
+    await deps.repo.releaseHold(t.ticketId); // the booking moved on meanwhile (ready or expired)
+    return undefined;
+  }
+  return undefined;
+}
 
 /** The booked food is ready: the tray photo is uploaded. The pickup window starts now. */
 export async function markReady(deps: Deps, p: Principal | undefined, id: string) {
@@ -151,12 +175,17 @@ export async function markReady(deps: Deps, p: Principal | undefined, id: string
   if (!t || t.donorId !== donor.volunteerId || !t.food) throw new HttpError(404, 'NOT_FOUND');
   const now = deps.clock.now();
   if (t.status === 'booked') {
+    // Give the booking's held space back first, while it is still booked: no other hold for this ticket
+    // can exist yet, and matching (next) takes the best place again, almost always the same one.
+    // shortcut: another run could take that space in the moment between, when that matters hold through.
+    await deps.repo.releaseHold(id);
     const moved = await deps.repo.transition({
       ticketId: id,
       from: ['booked'],
       expectedVersion: t.version,
       to: 'received',
       set: { food: { ...t.food, readyAt: now, safeUntil: now + PICKUP_WINDOW_MS }, capturedAt: now, lastConfirmedAt: now },
+      remove: ['supplyHold'],
       event: { actorRole: 'donor', actorPseudoId: pseudonymize(deps.config.pepper, donor.volunteerId), reasonCode: 'FOOD_READY' },
       nowMs: now,
     });
@@ -183,7 +212,7 @@ export async function expireBooking(deps: Deps, id: string) {
     event: { actorRole: 'system', actorPseudoId: 'system', reasonCode: 'BOOKING_EXPIRED' },
     nowMs: deps.clock.now(),
   });
-  if (closed) await deps.images.delete(rawKey(id));
+  if (closed) await Promise.all([deps.images.delete(rawKey(id)), deps.repo.releaseHold(id)]);
 }
 
 /** A donor's own listings: what they listed and three states. No team, no destination, no map. */
@@ -204,11 +233,12 @@ export async function listDonorListings(deps: Deps, p: Principal | undefined) {
       state,
       readyAt: t.food?.readyAt ?? null,
       booked,
+      mealPointHeld: booked && !!t.supplyHold,
       // Food ready moved it but the run did not start (a transient failure): let the donor send it again.
       retryReady: t.status === 'received',
       deliveredAt: delivered ? t.updatedAt : null,
       message: booked
-        ? 'Booked. When the food is packed, add the tray photo and tap Food ready. Nothing is sent before that.'
+        ? `Booked.${t.supplyHold ? ' Space is held at a meal point.' : ' No meal point has space right now; we try again when it is ready.'} When the food is packed, add the tray photo and tap Food ready. Nothing is sent before that.`
         : t.closeReason === 'BOOKING_EXPIRED'
         ? 'This booking closed because it was never marked ready.'
         : delivered

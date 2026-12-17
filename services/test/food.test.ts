@@ -114,7 +114,7 @@ describe('donor role', () => {
     const mine = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ listingId, packaging: 'BULK_VESSELS', portions: 30, state: 'Received' });
-    expect(Object.keys(mine[0]!).sort()).toEqual(['booked', 'createdAt', 'deliveredAt', 'listingId', 'message', 'packaging', 'portions', 'readyAt', 'retryReady', 'state']);
+    expect(Object.keys(mine[0]!).sort()).toEqual(['booked', 'createdAt', 'deliveredAt', 'listingId', 'mealPointHeld', 'message', 'packaging', 'portions', 'readyAt', 'retryReady', 'state']);
     expect(mine[0]!.deliveredAt).toBeNull();
     d.repo.volunteers.set('donor-fake-2', { volunteerId: 'donor-fake-2', displayName: '[FAKE] Other caterer', approved: true, verified: false, kind: 'donor' });
     expect((await call('GET', '/donor/listings', {}, { userId: 'donor-fake-2', groups: ['donor'] })).body).toEqual([]);
@@ -304,6 +304,39 @@ describe('ready later (booking)', () => {
     expect((await d.repo.getTicket(listingId))!.status).toBe('matching');
     const after = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
     expect(after.find((l) => l.listingId === listingId)).toMatchObject({ retryReady: false });
+  });
+
+  it('holds meal point space from booking until ready, then matching takes it again; expiry gives it back', async () => {
+    const stock = () => [...d.repo.supply.values()].filter((i) => i.type === 'meal_point').reduce((n, i) => n + i.available, 0);
+    const before = stock();
+    const { listingId, res } = await book(1);
+    expect(res.body).toMatchObject({ mealPointHeld: true });
+    const t = (await d.repo.getTicket(listingId))!;
+    expect(t.supplyHold).toMatchObject({ type: 'meal_point', quantity: 30 });
+    expect(stock()).toBe(before - 30);
+    expect(((await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[])[0]).toMatchObject({ mealPointHeld: true });
+
+    await d.images.put(`raw/${listingId}.jpg`, JPEG, 'image/jpeg');
+    await call('POST', `/donor/listings/${listingId}/ready`, {}, DONOR);
+    await d.workflow.lastRun;
+    expect((await d.repo.getTicket(listingId))!).toMatchObject({ status: 'matching', supplyHold: { itemId: t.supplyHold!.itemId } });
+    expect(stock()).toBe(before - 30); // released and taken again: held once, not twice
+
+    // A second booking that is never marked ready gives its space back when it expires.
+    const late = await book(1);
+    expect(stock()).toBe(before - 60);
+    clock.advance(3600_000 + PICKUP_WINDOW_MS);
+    await d.timers.runDue(clock.now());
+    expect(stock()).toBe(before - 30);
+    expect(await d.repo.getTicket(late.listingId)).toMatchObject({ status: 'closed_by_coordinator' });
+  });
+
+  it('books anyway when no meal point has space, and says so', async () => {
+    for (const i of d.repo.supply.values()) if (i.type === 'meal_point') i.available = 0;
+    const { listingId, res } = await book(1);
+    expect(res).toMatchObject({ status: 200, body: { mealPointHeld: false } });
+    expect((await d.repo.getTicket(listingId))!.supplyHold).toBeUndefined();
+    expect(((await call('GET', '/donor/listings', {}, DONOR)).body as { message: string }[])[0]!.message).toContain('No meal point has space right now');
   });
 
   it('only the donor who booked can mark it ready', async () => {
