@@ -1,0 +1,79 @@
+Claude.md
+Winter Relief Dispatch
+PWA that turns a citizen's report of someone sleeping outside into a verified volunteer run (shelter bed, blanket bundle or surplus food). A coordination layer for NGOs and volunteers. 3-day hackathon build.
+One loop only: report → triage → dedupe → match → dispatch → verify. If a task falls outside it, ask first. If time is short, cut food rescue first.
+Stack: AWS everywhere (IMPORTANT)
+Every hosted service must be an AWS service. No Firebase, Supabase, Vercel, Twilio, Google Maps or non-AWS AI APIs. Open-source libraries in our code are fine. If AWS has no fit, ask first.
+Job	Use
+Frontend hosting and CI/CD	Amplify Hosting (web/: React, Vite, TypeScript, vite-plugin-pwa)
+Infrastructure	AWS CDK in infra/; never create resources by hand
+Compute	Lambda in services/ (TypeScript, Powertools for AWS Lambda)
+API, live updates	API Gateway (REST and WebSocket), DynamoDB Streams
+Auth	Cognito
+Abuse protection	AWS WAF on the public report API
+Images and voice	S3 with presigned uploads, KMS encryption
+AI	Bedrock (Nova, Guardrails), Rekognition, Transcribe, Translate
+Workflow and timers	Step Functions, EventBridge Scheduler
+Data	DynamoDB
+Rules	Verified Permissions (Cedar)
+Maps and routing	Amazon Location Service (rendered with MapLibre GL)
+Alerts	SNS
+Config and secrets	SSM Parameter Store, Secrets Manager
+Monitoring and audit	CloudWatch (including RUM), X-Ray, CloudTrail
+Give each Lambda its own least-privilege IAM role.
+Commands
+Use npm workspaces. Create these scripts when scaffolding.
+* npm run typecheck
+* npm test (Vitest); single file: npm test -- path/to/file
+* npm run lint
+* npm run build
+* npx cdk synth and npx cdk diff (in infra/)
+Workflow
+* For changes touching more than one file, plan first.
+* Before saying a task is done, run typecheck, tests and lint, and show the output. For infra changes, also run cdk synth.
+* YOU MUST ask before cdk deploy, cdk destroy or anything that sends a real SMS.
+* Check model IDs and AWS API parameters against current AWS docs. Do not rely on memory.
+Privacy and safety (IMPORTANT, never trade these for speed)
+* Blur faces before anything else reads an image. Bedrock and users only ever get the blurred copy. If blurring fails, stop and send the ticket to a coordinator.
+* Delete the raw image when the ticket closes. An S3 lifecycle rule (1 day) is the backstop.
+* Never log images, exact coordinates, phone numbers or task tokens.
+* Exact location goes only to the assigned volunteer and coordinators. Enforce this in the API, not the UI. The live map is for coordinators only.
+* Reports involving children or suspected trafficking go to a coordinator with official helpline details, never to volunteer dispatch.
+* "Declined help" is a valid final ticket state. Never design a flow that forces help on anyone.
+* All shelters, volunteers and supplies are fake seed data, labelled as such.
+Dispatch rules (IMPORTANT, enforce server-side, cover each with a test)
+* Night (10 PM to 6 AM IST): no solo dispatch. A run needs two accepted volunteers or a verified NGO partner vehicle. This includes runs that would end after 10 PM.
+* Volunteers need coordinator approval before they see any ticket.
+* A shelter transfer closes only with the volunteer's photo AND the caretaker confirming a 4-digit OTP or QR code. Codes are server-generated, single-use, expiring, stored hashed, with limited attempts.
+* Food listings declare packed or bulk_vessels, cooked time and temperature proof. No dispatch without a photo of the packed trays.
+* Unclaimed reports lose one confidence level at 15 minutes and go stale at 30 unless confirmed. Stale tickets are not dispatched. A confirmation resets the clock.
+* Supply holds expire and release if the team drops out.
+* Reporters see only Received, Assigned, Resolved. No map, pin, volunteer identity or outcome detail, in the UI or the API response.
+* The report screen shows an emergency call button (112) before anything else is submitted.
+Architecture rules
+* Read architecture.md before changing the pipeline. If code and that file disagree, ask.
+* Start the workflow when the reporter submits, not on the S3 upload event.
+* The LLM only extracts and explains. Eligibility and matching are deterministic code and Cedar policies.
+* Validate Bedrock output against the JSON schema. Invalid output goes to a coordinator.
+* Claim beds and bundles with DynamoDB conditional writes. Never read, check, then write.
+* Four tables: Tickets, Supply, Volunteers, Events. Every status change appends to Events.
+Gotchas
+* Dedupe: geohash precision 7 is about 150 m. Query the 8 neighbouring cells too.
+* Dedupe: GSI reads are eventually consistent, so simultaneous reports can create duplicates. Guard ticket creation with a conditional write on a lock item.
+* waitForTaskToken needs a Standard Step Functions workflow, not Express. Set a timeout for escalation.
+* Accept/Decline links open a confirm page that sends a POST. A GET must not change state, because link previews can trigger it.
+* S3 lifecycle expiry works in days, not hours, and deletion is not instant.
+* SNS SMS to India has sender registration rules, and sandbox accounts can text only verified numbers. Keep a mock notifier for development.
+* Nova and other services may differ by region. Keep region and model ID in config.
+* Cedar: compute values such as hoursSinceCooked in code and pass them as context.
+* API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.
+* Vitest pulls its own Vite version: keep web/vite.config.ts out of web's tsc include.
+* Events sort key is the ticket version (vNNNNNNNNNN), not the timestamp: same-millisecond changes listed out of order. The in-memory repo hides this, so test against DynamoDB Local.
+* DynamoDB: always loop LastEvaluatedKey (Limit applies before FilterExpression, so one page is never the whole answer). Never fetch a whole table for a map, match or inbox: query a geo index by zone or viewport.
+PWA
+* Camera: <input type="file" accept="image/*" capture="environment">, not getUserMedia.
+* Citizens never log in or install. Volunteers and coordinators use Cognito.
+* Offline reports queue in IndexedDB and retry on the online event and on app focus. Do not depend on Background Sync (unreliable on iOS).
+* Never cache authenticated API responses in the service worker.
+When you get something wrong
+Add one short rule under Gotchas so it does not happen again. Delete rules that no longer prevent mistakes.

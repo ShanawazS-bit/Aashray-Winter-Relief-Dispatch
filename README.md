@@ -1,1 +1,126 @@
-# RaahatSetu
+# Winter Relief Dispatch
+
+Report → triage → dedupe → match → dispatch → verify, for people sleeping out in a cold wave. Hackathon build. **All shelters, volunteers and supplies are fake seed data.** See `Source-of-Truth.md` (spec) and `architecture.md` (what's built and why).
+
+## Run it locally (no AWS needed)
+
+```bash
+npm install
+```
+
+```bash
+npm run dev
+```
+
+Open http://localhost:5173. The API runs in memory on port 8787 with fake triage, a dev "detector" that pixelates the centre 90% of each photo, and a mock notifier. Restarting the server wipes all data.
+
+### Demo script (3 minutes)
+
+1. **Report** (phone or browser): the 112 button comes first. Take a photo, allow location, then send. The status shows **Received**.
+2. **Coordinator**: go to `/staff`, pick **[FAKE] Coordinator**, then open the ticket. It shows the blurred photo, extracted headcount and urgency, the held shelter bed and the audit trail.
+3. **Night dispatch** (10 PM to 6 AM IST, or any run that would end after 10 PM): pick **[FAKE] Asha** and accept. The ticket waits for a second volunteer and the reporter still sees **Received**. Then pick **[FAKE] Ravi** and accept. The ticket is assigned and the reporter sees **Assigned**. In daytime, one accept assigns it. **[FAKE] NGO Partner Van** can go alone at night.
+4. **Handoff**: pick the caretaker of the shelter named on the run (for example **[FAKE] Caretaker, Jama Masjid**) and generate a code. Switch back to the volunteer: take the drop-off photo, enter the code, then tap **Helped**. The reporter sees **Resolved**.
+
+To demo daytime rules at night (or the reverse), shift the dev server clock: `curl -X POST localhost:8787/dev/clock -d '{"offsetMs": -36000000}'`.
+
+## Checks
+
+```bash
+npm run typecheck
+```
+
+```bash
+npm test
+```
+
+```bash
+npm run lint
+```
+
+```bash
+npm run build
+```
+
+```bash
+cd infra && npx cdk synth --quiet
+```
+
+`npm test` includes the integration tests in `services/test/integration/`: the real dev HTTP server, the deployed Step Functions definition run against the real step handlers, and DynamoDB. The DynamoDB tests skip unless DynamoDB Local (AWS's local engine, about 43 MB, Java 17+) is running. To run them:
+
+```bash
+mkdir -p .dynamodb-local && curl -fsSL https://d1ni2b6xgvw0s0.cloudfront.net/v2.x/dynamodb_local_latest.tar.gz | tar -xz -C .dynamodb-local
+```
+
+```bash
+npm run ddb:local
+```
+
+```bash
+npm run test:integration
+```
+
+## Deploy to AWS from CloudShell (creates billable resources)
+
+Region: `ap-southeast-2` (Sydney), the AWS project's Region. No keys are needed: CloudShell is already signed in.
+
+1. In the AWS console, switch to **Asia Pacific (Sydney)** and open **CloudShell**.
+2. Clone into `/tmp`, because CloudShell's home folder holds only 1 GB and the dependencies need about 750 MB:
+
+```bash
+cd /tmp && git clone -b feat/tier1-dispatch-loop https://github.com/ShanawazS-bit/RaahatSetu.git && cd RaahatSetu
+```
+
+3. Deploy. The script checks the account, the Region and the Bedrock profile, runs the checks, bootstraps CDK, deploys (CDK asks you to confirm IAM changes), builds the web app against the new API and uploads it to Amplify Hosting:
+
+```bash
+bash scripts/cloudshell-deploy.sh
+```
+
+It prints the web URL at the end. Re-running it updates everything. `/tmp` is cleared when CloudShell restarts, so clone again next time.
+
+SMS is mocked (notifications are only logged). Real SNS SMS to India needs DLT sender registration: do not enable it without that.
+
+Config lives in `infra/cdk.json`: region, Bedrock model ID, handoff code digits (6), accept wait (15 min), guardrail on or off.
+
+## Test Tier 1 on AWS
+
+Staff accounts are created by an admin. Run these in CloudShell with your own email addresses (Cognito emails each a temporary password):
+
+```bash
+POOL=$(node -e "console.log(Object.values(require('./cdk-outputs.json'))[0].UserPoolId)")
+```
+
+```bash
+aws cognito-idp admin-create-user --user-pool-id "$POOL" --username COORDINATOR_EMAIL --user-attributes Name=email,Value=COORDINATOR_EMAIL Name=email_verified,Value=true Name=given_name,Value=Coordinator
+```
+
+```bash
+aws cognito-idp admin-add-user-to-group --user-pool-id "$POOL" --username COORDINATOR_EMAIL --group-name coordinator
+```
+
+For a caretaker, do the same with `--group-name caretaker`, and also set their shelter:
+
+```bash
+aws cognito-idp admin-update-user-attributes --user-pool-id "$POOL" --username CARETAKER_EMAIL --user-attributes Name=custom:shelterId,Value=shelter-fake-01
+```
+
+Then, on the web URL:
+
+1. **Volunteer:** sign up on the Staff page (any email you can read). The sign-up trigger puts you in the volunteer group, but you see no tickets yet.
+2. **Coordinator:** sign in and approve the volunteer.
+3. **Citizen:** open the report page on a phone (no login), check the 112 button shows first, take a photo and submit. Stand near Delhi's fake seed shelters, or the match finds no supply and the ticket goes to the coordinator queue.
+4. **Volunteer:** the request appears in the inbox (allow rough location). Accept, then confirm on the confirm page.
+5. **Caretaker:** sign in and read the handoff code for the incoming person. The volunteer enters it, adds the drop-off photo and closes the run.
+6. **Citizen:** the status page shows only Received, Assigned, Resolved.
+
+Between 10 PM and 6 AM IST a run needs two volunteers to accept.
+
+To remove everything:
+
+```bash
+cd infra && npx cdk destroy
+```
+
+## Not built yet (Tier 2 and 3)
+
+Cedar via Verified Permissions (the `isEligible` seam is ready), Amazon Location ranking, wave dispatch, buddy teams, split P0/P2 alert routing, WebSocket live updates, CloudWatch RUM, food rescue, voice notes.
