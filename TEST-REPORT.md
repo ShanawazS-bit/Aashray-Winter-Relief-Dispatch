@@ -5,6 +5,20 @@ Stack `WinterReliefDispatch`, Sydney (ap-southeast-2), with WhatsApp in Meta Clo
 - Web app: https://main.dppsyjf4soul3.amplifyapp.com
 - API: https://5qh1cmf8xa.execute-api.ap-southeast-2.amazonaws.com/v1/
 
+## Security tests (2026-12-17, after the D5 deploy)
+
+Full live suite: **20/20 passed** (14 system and acceptance + 6 security). Local: 381 passed with DynamoDB Local; typecheck, lint, build and `cdk synth` pass. Log scan of the last hour: no coordinates, phone numbers, signatures, tokens or attack strings.
+
+| ID | Check | How | Result |
+|---|---|---|---|
+| SEC-01 | Webhook signature (X-Hub-Signature-256) | Live: no header, `sha1=` scheme, malformed hex, wrong length, signature from a wrong secret, valid-format signature for different bytes than sent, and a forged signature on a non-JSON body (checked before parsing): all 401. Subscription check: wrong mode and an injected challenge refused with 403 even with the right verify token. The accepting path is proven by the real-phone run (AT-22). | Pass |
+| SEC-02 | S3 has no public write | Config: all four Block Public Access settings on, bucket policy not public, owner-only ACL (BucketOwnerEnforced), HTTP denied. Live: anonymous PUT and anonymous POST refused (S3 answers 400 because an unsigned request can't use the SSE-KMS bucket, so it never reaches the permission check); with a real presigned POST, a changed key and a `text/html` type are refused (403), and a 2 MB + 1 byte file is refused (400 EntityTooLarge); nothing was written; nothing can be read anonymously. | Pass |
+| SEC-03 | Photo validation and blur gate | Live: a non-image uploaded as JPEG stops at blur (`BLUR_FAILED`, coordinator queue, `blurredImageUrl: null`, no raw key in the response). A real photo is blurred, the coordinator only gets a presigned `blurred/` link, the raw object is gone (HeadObject 404) and the blurred object can't be fetched without the presigned URL. | Pass |
+| SEC-04 | Rate limiting and spam throttling | Config: WAF web ACL on the API stage: `report-rate-limit` (2000 requests / 5 min / IP on `/v1/reports`, block) plus AWS Common and Known Bad Inputs rule sets. Live: a Log4j-style header is blocked by WAF (403) while a normal request passes; a replayed report returns the same report and creates nothing; reusing a report id with another status token is refused (409). WhatsApp: 30 messages an hour per sender, unit-tested (can't be sent live without Meta's signature). The 2000-request limit was not tripped live on purpose: it would block this network's IP, including your phone and browser, for several minutes. | Pass (limit configured, not tripped) |
+| SEC-05 | Status gate (pending vs approved) | Live: a pending volunteer gets 403 `NOT_APPROVED` on the ticket list, on a ticket by id (no lat/lng in the error) and on accept; approval opens the list; revoking closes it again. A pending donor can't upload or list (403 `NOT_APPROVED`), and a donor account never gets volunteer tickets. The verified-only night rule is unit-tested; live it only applies 10 PM to 6 AM IST. | Pass |
+
+**Finding (low):** the public `/v1/whatsapp/webhook` has no WAF rate rule (only `/v1/reports` does). Unsigned floods are refused in about 20 ms each, but they still cost Lambda calls. Suggested fix: a generous rate rule for `/v1/whatsapp`, since Meta delivers from a small set of IPs.
+
 ## Retest after the Aashray v3 changes (commit 6cfd052, redeployed 2026-12-17)
 
 | Suite | Result |
