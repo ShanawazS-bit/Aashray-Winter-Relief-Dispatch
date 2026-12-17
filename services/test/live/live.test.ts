@@ -408,6 +408,34 @@ describe.skipIf(!live)('live system', () => {
     expect((await http('GET', `/volunteer/tickets?near=${NEAR}`, { auth: d })).status).toBe(403);
   }, 180_000);
 
+  it('AT-23 booking ahead: nothing is dispatched until Food ready with the tray photo; then the run starts', async () => {
+    const donor = await makeUser('donor');
+    let d = await token(donor);
+    expect((await http('POST', '/donor/register', { auth: d, body: {} })).status).toBeLessThan(300);
+    expect((await http('POST', `/coordinator/volunteers/${subs.get(donor)}/approve`, { auth: await token(coord), body: {} })).status).toBe(200);
+    d = await token(donor);
+    const listingId = randomUUID();
+    const book = await http('POST', '/donor/listings', { auth: d, body: { listingId, packaging: 'INDIVIDUAL_PACKS', portions: 20, pickupName: '[FAKE] Test hall gate', ...freshSpot(), readyAt: Date.now() + 30 * 60_000 } });
+    expect(book.status, JSON.stringify(book.body)).toBe(200);
+    opened.add(listingId);
+    const mine = async () => ((await http('GET', '/donor/listings', { auth: d })).body as unknown as { listingId: string; booked: boolean; retryReady: boolean; state: string }[]).find((l) => l.listingId === listingId);
+    expect(await mine()).toMatchObject({ booked: true, retryReady: false, state: 'Received' });
+    await new Promise((res) => setTimeout(res, 15_000)); // a workflow would have moved it by now
+    const c = await token(coord);
+    expect(((await http('GET', `/coordinator/tickets/${listingId}`, { auth: c })).body as unknown as { status: string }).status).toBe('booked');
+
+    const up = (await http('POST', '/donor/listings/upload', { auth: d, body: { listingId } })).body as unknown as { upload: Upload };
+    expect((await postForm(up.upload, JPEG)).status).toBe(204);
+    expect((await http('POST', `/donor/listings/${listingId}/ready`, { auth: d, body: {} })).status).toBe(200);
+    const moved = await until('food run started', async () => {
+      const s = ((await http('GET', `/coordinator/tickets/${listingId}`, { auth: c })).body as unknown as { status: string }).status;
+      return s !== 'booked' && s !== 'received' ? s : undefined;
+    });
+    expect(['triaged', 'matching', 'pending_second_accept', 'assigned', 'escalated']).toContain(moved);
+    expect(await mine()).toMatchObject({ booked: false });
+    expect((await http('POST', `/donor/listings/${listingId}/ready`, { auth: d, body: {} })).status).toBe(200); // a second tap is a replay
+  }, 240_000);
+
   it('ST-07 bad input is refused at the edge', async () => {
     const bad = await fetch(`${API}/reports`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' });
     expect(bad.status).toBe(400);
