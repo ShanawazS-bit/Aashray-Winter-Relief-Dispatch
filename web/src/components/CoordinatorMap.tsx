@@ -7,13 +7,13 @@ export interface Pin {
   id: string;
   lat: number;
   lng: number;
-  kind: 'ticket' | 'p0' | 'shelter' | 'blankets';
+  kind: 'ticket' | 'p0' | 'shelter' | 'blankets' | 'meals';
   label: string;
 }
 
 const KEY = import.meta.env.VITE_LOCATION_API_KEY as string | undefined;
 const REGION = (import.meta.env.VITE_LOCATION_REGION as string | undefined) ?? 'ap-southeast-2';
-const COLORS: Record<Pin['kind'], string> = { ticket: '#c2410c', p0: '#b91c1c', shelter: '#1d4ed8', blankets: '#047857' };
+const COLORS: Record<Pin['kind'], string> = { ticket: '#c2410c', p0: '#b91c1c', shelter: '#1d4ed8', blankets: '#047857', meals: '#7c3aed' };
 
 /**
  * Coordinators only. Amazon Location style with India's political view. Reports its viewport

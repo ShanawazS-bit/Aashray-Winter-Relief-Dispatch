@@ -93,7 +93,8 @@ describe('pairing', () => {
   it('pairing invites never show up as volunteers for coordinators', async () => {
     await call('POST', '/volunteer/buddy/invite', {}, vol('vol-fake-asha'));
     const list = (await call('GET', '/coordinator/volunteers', {}, COORD)).body as { volunteerId: string }[];
-    expect(list.every((v) => v.volunteerId.startsWith('vol-'))).toBe(true);
+    expect(list.some((v) => v.volunteerId.startsWith('INVITE#'))).toBe(false);
+    expect(list.length).toBeGreaterThan(0);
   });
 });
 

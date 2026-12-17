@@ -167,7 +167,7 @@ describe('night rule (server side)', () => {
   });
 
   it('unverified volunteers cannot accept at night', async () => {
-    await d.repo.setVolunteerApproval('vol-fake-new', true, false, 'volunteer');
+    await d.repo.setVolunteerApproval('vol-fake-new', true, false, 'volunteer', 'NONE');
     const r = await report();
     const res = await call('POST', `/volunteer/tickets/${r.reportId}/accept`, {}, vol('vol-fake-new'));
     expect(res).toMatchObject({ status: 409, body: { error: 'NOT_VERIFIED_FOR_NIGHT' } });

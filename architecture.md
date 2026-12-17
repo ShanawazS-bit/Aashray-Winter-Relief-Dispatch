@@ -26,6 +26,16 @@ Volunteer (Cognito, approved)  POST /volunteer/tickets/{id}/accept   -> conditio
 Caretaker (Cognito, shelterId) POST /caretaker/tickets/{id}/code     -> server-generated code, stored hashed, returned once
 Volunteer                      POST /volunteer/tickets/{id}/close    -> needs drop-off photo AND code for a shelter transfer
 Reporter                       GET  /reports/{id}/status             -> Received | Assigned | Resolved, nothing else
+
+Food run (donor, Cognito group "donor", coordinator-approved)
+  POST /donor/listings/upload -> presigned POST for the tray photo (thermometer reading in shot)
+  POST /donor/listings        -> packaging, portions, cooked time, temperature, pickup point.
+                                 Too old or in the temperature danger zone: 422, never a run.
+  Same workflow: Blur (faces only; an empty tray photo is not suspicious) -> food check in code
+  (no model) -> Match to a meal point -> waves -> accept -> caretaker code + drop-off photo.
+  INDIVIDUAL_PACKS: any volunteer; any meal point with room.
+  BULK_VESSELS:     only a team bringing a CAR or VAN (set by a coordinator); only a meal point
+                    with the headcount and utensils (servesBulk). Night rule unchanged.
 ```
 
 ## Code layout
@@ -46,9 +56,9 @@ Reporter                       GET  /reports/{id}/status             -> Received
 
 | Table | Keys | Items |
 | --- | --- | --- |
-| Tickets | `pk` | tickets (`pk = ticketId`), report records (`REPORT#<reportId>`), dedupe lock items (`LOCK#<geohash7>`). GSIs `byOpenZone` (sparse: `openZone` = geohash-4, sort `geohash7`; removed on every terminal transition) and `byStatus` (sort `createdAt`). |
-| Supply | `pk` | supply items (with `zone` = geohash-4, optional `active`, `safeUntil`, `shards`), hold items (`HOLD#<ticketId>`, no zone, with `allocation` per shard when sharded), bed shards (`SHARD#<itemId>#<k>`, no zone). GSI `byZone` (sort `itemId`). A shelter of 30+ beds keeps its stock in shards of about 10; its own row has `available` 0 and reads sum the shards. |
-| Volunteers | `volunteerId` (Cognito sub) | `approved`, `verified`, `kind`, `activeTicketId`, `buddyId`, rough area (`areaCell` geohash-5, `areaZone` geohash-4, `areaSeenAt`). Buddy invites `INVITE#<hashed code>` (TTL). GSI `byArea` (`areaZone`, sort `volunteerId`). |
+| Tickets | `pk` | food runs (tickets with `food` and `donorId`; GSI `byDonor`, sparse, sort `createdAt`), tickets (`pk = ticketId`), report records (`REPORT#<reportId>`), dedupe lock items (`LOCK#<geohash7>`). GSIs `byOpenZone` (sparse: `openZone` = geohash-4, sort `geohash7`; removed on every terminal transition) and `byStatus` (sort `createdAt`). |
+| Supply | `pk` | supply items (with `zone` = geohash-4, optional `active`, `safeUntil`, `shards`; type `meal_point` = `<placeId>-meals` with `available` portions tonight, `servesBulk`, `placeId`), hold items (`HOLD#<ticketId>`, no zone, with `allocation` per shard when sharded), bed shards (`SHARD#<itemId>#<k>`, no zone). GSI `byZone` (sort `itemId`). A shelter of 30+ beds keeps its stock in shards of about 10; its own row has `available` 0 and reads sum the shards. |
+| Volunteers | `volunteerId` (Cognito sub) | `approved`, `verified`, `kind` (`donor` for caterers: never on runs), `vehicleType` (set by a coordinator), `activeTicketId`, `buddyId`, rough area (`areaCell` geohash-5, `areaZone` geohash-4, `areaSeenAt`). Buddy invites `INVITE#<hashed code>` (TTL). GSI `byArea` (`areaZone`, sort `volunteerId`). |
 | Events | `ticketId`, `sk` (ticket version, `v` + 10 digits: order of changes, never overwritten) | fixed schema only: timestamp, actorRole, actorPseudoId, fromState, toState, reasonCode. |
 
 ### Read paths (no whole-table fetches)
@@ -77,6 +87,7 @@ Locks and report records live in Tickets so the stack keeps the four tables `cla
 | Cedar and Location Service | Built (Tier 2). `isEligible()` stays as a cheap prefilter; Cedar has the final say, and a test checks the two agree on 3000 random cases. Values such as `secondsUntilUnsafe` are computed in code and passed as context. If Verified Permissions is unreachable, matching fails closed (escalates). Location ranking falls back to straight-line estimates. | Policies in `services/policies/`. |
 | Buddy teams | A pair forms at shift start with a 6-digit code (hashed, 10 minutes, single use, 5 wrong tries lock). A paired volunteer's accept claims both in one transaction. At night both must be verified, which then meets the two-person rule. | `MAX_BUDDY_JOIN_FAILS` in `core/volunteer.ts`. |
 | P0 / P2 alerts | SNS topics with email subscriptions only (context `alertEmail`), never SMS. The message has the ticket id and a reason code, no location. A failed alert is logged; the escalation stands. The coordinator screen plays a sound for new P0 tickets once sound is switched on. | n/a |
+| Food rescue (Tier 3 in Source-of-Truth.md) | Built at the team's request. A listing starts its own food run; it never decays like a report but expires at cooked time + limit, and is never a dedupe target. The tray photo must show the thermometer reading (one photo, one blur). The volunteer still checks the food at pickup. Packs go to meal points, not yet to individual people sleeping outside. | Limits `foodMaxMinutes`, `foodHotMinC`, `foodColdMaxC` in `infra/cdk.json` are PLACEHOLDERS (240 min, 60 °C, 5 °C) until checked against official food safety guidance. |
 | Timers | One-off EventBridge Scheduler schedules (group `wrd-timers`, delete after run) call one timer Lambda. Delivery is at least once, so wave and no-movement handlers check ticket state and version and do nothing if it changed. | `WAVES`, `WAVE_GAP_MS`, `NO_MOVEMENT_MS` in `core/dispatch.ts`. |
 | Freshness timers (Tier 2) | Computed lazily from timestamps at match and accept time, so they need no scheduler. A 5-minute EventBridge Scheduler sweep releases expired supply holds. | n/a |
 | Region | The stack runs in `ap-southeast-2` (Sydney), the AWS project's Region, so all data (tickets, images, users) is stored in Australia, not India. Nova 2 Lite is reached only through `global.amazon.nova-2-lite-v1:0` there, which can route inference to any Region. Only blurred images are sent. | `bedrockModelId` in `infra/cdk.json`. Confirm with the NGO partner. |

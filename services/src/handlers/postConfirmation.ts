@@ -14,7 +14,9 @@ let client: CognitoIdentityProviderClient | undefined;
 export const handler = async (event: PostConfirmationTriggerEvent) => {
   if (event.triggerSource !== 'PostConfirmation_ConfirmSignUp') return event;
   client ??= new CognitoIdentityProviderClient({});
-  await client.send(new AdminAddUserToGroupCommand({ UserPoolId: event.userPoolId, Username: event.userName, GroupName: 'volunteer' }));
-  log.info('self sign-up added to volunteer group');
+  // A caterer signing up to list food becomes a donor applicant; everyone else a volunteer applicant.
+  const group = event.request.userAttributes['custom:signupRole'] === 'donor' ? 'donor' : 'volunteer';
+  await client.send(new AdminAddUserToGroupCommand({ UserPoolId: event.userPoolId, Username: event.userName, GroupName: group }));
+  log.info('self sign-up added to group', { group });
   return event;
 };

@@ -1,6 +1,6 @@
 import { HttpError } from './errors.js';
 
-export type Group = 'volunteer' | 'coordinator' | 'caretaker';
+export type Group = 'volunteer' | 'coordinator' | 'caretaker' | 'donor';
 
 export interface Principal {
   userId: string;

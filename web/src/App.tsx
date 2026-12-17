@@ -11,6 +11,7 @@ const AcceptConfirm = lazy(() => import('./pages/AcceptConfirm'));
 const Run = lazy(() => import('./pages/Run'));
 const Coordinator = lazy(() => import('./pages/Coordinator'));
 const Caretaker = lazy(() => import('./pages/Caretaker'));
+const Donor = lazy(() => import('./pages/Donor'));
 
 export default function App() {
   return (
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="/volunteer/run/:ticketId" element={<Run />} />
         <Route path="/coordinator" element={<Coordinator />} />
         <Route path="/caretaker" element={<Caretaker />} />
+        <Route path="/donor" element={<Donor />} />
         <Route path="*" element={<Report />} />
       </Routes>
       </Suspense>

@@ -32,6 +32,11 @@ export async function presignedPost(upload: { url: string; fields: Record<string
 
 /** Human-readable messages for API error codes. */
 export const ERRORS: Record<string, string> = {
+  TOO_OLD: 'This food was cooked too long ago to be sent out.',
+  TEMPERATURE_UNSAFE: 'Hot food must be kept hot and cold food cold. This temperature is unsafe.',
+  COOKED_IN_FUTURE: 'Check the cooked time.',
+  INVALID_LISTING: 'Please fill in every field.',
+  VEHICLE_REQUIRED: 'Bulk vessels need a car or van. A coordinator records your vehicle.',
   NOT_APPROVED: 'A coordinator needs to approve your account before you can see any tickets.',
   NOT_VERIFIED_FOR_NIGHT: 'Night runs (10 PM to 6 AM) need a verified volunteer.',
   SAME_VOLUNTEER: 'You already accepted. A second volunteer must accept before the run starts.',

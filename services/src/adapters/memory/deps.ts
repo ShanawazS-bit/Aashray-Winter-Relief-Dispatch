@@ -1,3 +1,4 @@
+import { DEFAULT_FOOD_LIMITS } from '../../lib/food.js';
 import type { Clock, Deps } from '../../core/ports.js';
 import { seedSupply, seedVolunteers } from '../../seed.js';
 import { onTimer } from '../../core/dispatch.js';
@@ -52,6 +53,7 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
       handoffCodeDigits: 6,
       maxUploadBytes: 2 * 1024 * 1024,
       acceptWaitMs: opts.acceptWaitMs ?? 15 * 60_000,
+      food: DEFAULT_FOOD_LIMITS,
     },
   };
   workflow.deps = deps;

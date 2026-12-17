@@ -1,3 +1,4 @@
+import type { VehicleType } from '../../lib/food.js';
 import type { SupplyItem } from '../../lib/match.js';
 import { ZONE_PRECISION } from '../../lib/geo.js';
 import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
@@ -39,7 +40,7 @@ export class MemoryRepo implements Repo {
   }
 
   async findOpenTicketsInCells(cells: string[]) {
-    return this.listOpenInCells(cells, [...ACTIVE_STATES, 'stale']);
+    return (await this.listOpenInCells(cells, [...ACTIVE_STATES, 'stale'])).filter((t) => !t.food);
   }
 
   /** Same semantics as the sparse byOpenZone index: only tickets that still carry openZone. */
@@ -59,6 +60,21 @@ export class MemoryRepo implements Repo {
     this.tickets.set(ticket.ticketId, clone(ticket));
     this.events.push(clone(event));
     return { kind: 'created', ticket: clone(ticket) };
+  }
+
+  async createFoodRun(ticket: Ticket, event: TicketEvent) {
+    if (this.tickets.has(ticket.ticketId)) return false;
+    this.tickets.set(ticket.ticketId, clone(ticket));
+    this.events.push(clone(event));
+    return true;
+  }
+
+  async listDonorListings(donorId: string, limit: number) {
+    return [...this.tickets.values()]
+      .filter((t) => t.donorId === donorId)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, limit)
+      .map(clone);
   }
 
   async confirmDuplicate(ticketId: string, confirmedAtMs: number, nowMs: number, flagChild: boolean) {
@@ -248,10 +264,10 @@ export class MemoryRepo implements Repo {
     if (v) Object.assign(v, { areaCell: cell, areaZone: zone, areaSeenAt: atMs });
   }
 
-  async setVolunteerApproval(id: string, approved: boolean, verified: boolean, kind: Volunteer['kind']) {
+  async setVolunteerApproval(id: string, approved: boolean, verified: boolean, kind: Volunteer['kind'], vehicleType: VehicleType) {
     const v = this.volunteers.get(id);
-    if (!v) return false;
-    Object.assign(v, { approved, verified, kind });
+    if (!v || (v.kind === 'donor') !== (kind === 'donor')) return false;
+    Object.assign(v, { approved, verified, kind, vehicleType });
     return true;
   }
 

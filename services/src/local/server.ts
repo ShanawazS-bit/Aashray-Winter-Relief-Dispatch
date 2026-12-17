@@ -17,7 +17,7 @@ import { route } from '../core/router.js';
 
 const HOST = '127.0.0.1';
 
-const GROUPS: Group[] = ['volunteer', 'coordinator', 'caretaker'];
+const GROUPS: Group[] = ['volunteer', 'coordinator', 'caretaker', 'donor'];
 
 function devPrincipal(req: IncomingMessage): Principal | undefined {
   const user = req.headers['x-dev-user'];

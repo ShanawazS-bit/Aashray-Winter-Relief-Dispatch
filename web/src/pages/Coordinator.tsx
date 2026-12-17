@@ -35,7 +35,8 @@ interface Vol {
   displayName: string;
   approved: boolean;
   verified: boolean;
-  kind: 'volunteer' | 'partner_vehicle';
+  kind: 'volunteer' | 'partner_vehicle' | 'donor';
+  vehicleType?: 'NONE' | 'BIKE' | 'SCOOTER' | 'CAR' | 'VAN';
   activeTicketId?: string;
 }
 interface Supply {
@@ -109,7 +110,7 @@ export default function Coordinator() {
   const pins = useMemo<Pin[]>(
     () => [
       ...(inView.data ?? []).map((t) => ({ id: t.ticketId, lat: t.lat, lng: t.lng, kind: (t.queue === 'P0' ? 'p0' : 'ticket') as Pin['kind'], label: `${t.status} · ${t.triage?.headcount ?? '?'} people` })),
-      ...(supply.data ?? []).map((s) => ({ id: `supply:${s.itemId}`, lat: s.lat, lng: s.lng, kind: (s.type === 'shelter_bed' ? 'shelter' : 'blankets') as Pin['kind'], label: `${s.name}: ${s.available} available` })),
+      ...(supply.data ?? []).map((s) => ({ id: `supply:${s.itemId}`, lat: s.lat, lng: s.lng, kind: (s.type === 'shelter_bed' ? 'shelter' : s.type === 'meal_point' ? 'meals' : 'blankets') as Pin['kind'], label: `${s.name}: ${s.available} available` })),
     ],
     [inView.data, supply.data],
   );
@@ -262,7 +263,7 @@ function Volunteers() {
   const [msg, setMsg] = useState('');
   const set = async (x: Vol, patch: Partial<Vol>) => {
     try {
-      await api('POST', `/coordinator/volunteers/${x.volunteerId}/approve`, { approved: x.approved, verified: x.verified, kind: x.kind, ...patch });
+      await api('POST', `/coordinator/volunteers/${x.volunteerId}/approve`, { approved: x.approved, verified: x.verified, kind: x.kind, vehicleType: x.vehicleType ?? 'NONE', ...patch });
       await v.refresh();
     } catch (e) {
       setMsg(errorText(e));
@@ -270,17 +271,30 @@ function Volunteers() {
   };
   return (
     <>
-      <p className="hint">Approval lets a volunteer see tickets. Verified (ID check, NGO sponsor in a real pilot) is required for night runs.</p>
+      <p className="hint">Approval lets a volunteer see tickets, or a donor list food. Verified (ID check, NGO sponsor in a real pilot) is required for night runs. Check the vehicle yourself: a car or van is needed for bulk food vessels.</p>
       {msg && <p className="error">{msg}</p>}
       <table>
-        <thead><tr><th>Name</th><th>Approved</th><th>Verified</th><th>Type</th><th>On run</th></tr></thead>
+        <thead><tr><th>Name</th><th>Approved</th><th>Verified</th><th>Type</th><th>Vehicle</th><th>On run</th></tr></thead>
         <tbody>
           {v.data?.map((x) => (
             <tr key={x.volunteerId}>
               <td>{x.displayName}</td>
               <td><input type="checkbox" checked={x.approved} onChange={(e) => set(x, { approved: e.target.checked })} /></td>
-              <td><input type="checkbox" checked={x.verified} onChange={(e) => set(x, { verified: e.target.checked })} /></td>
-              <td><select value={x.kind} onChange={(e) => set(x, { kind: e.target.value as Vol['kind'] })}><option value="volunteer">volunteer</option><option value="partner_vehicle">partner vehicle</option></select></td>
+              <td>{x.kind !== 'donor' && <input type="checkbox" checked={x.verified} onChange={(e) => set(x, { verified: e.target.checked })} />}</td>
+              <td>
+                {x.kind === 'donor' ? (
+                  'food donor'
+                ) : (
+                  <select value={x.kind} onChange={(e) => set(x, { kind: e.target.value as Vol['kind'] })}><option value="volunteer">volunteer</option><option value="partner_vehicle">partner vehicle</option></select>
+                )}
+              </td>
+              <td>
+                {x.kind !== 'donor' && (
+                  <select value={x.vehicleType ?? 'NONE'} onChange={(e) => set(x, { vehicleType: e.target.value as Vol['vehicleType'] })}>
+                    {(['NONE', 'BIKE', 'SCOOTER', 'CAR', 'VAN'] as const).map((v) => <option key={v} value={v}>{v === 'NONE' ? 'none' : v.toLowerCase()}</option>)}
+                  </select>
+                )}
+              </td>
               <td>{x.activeTicketId ? x.activeTicketId.slice(0, 8) : '—'}</td>
             </tr>
           ))}

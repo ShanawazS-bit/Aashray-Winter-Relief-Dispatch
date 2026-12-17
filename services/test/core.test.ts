@@ -79,7 +79,7 @@ describe('caretaker view', () => {
   it('lists only runs to their own shelter, with no location or identity', async () => {
     const r = await assigned();
     const list = (await call('GET', '/caretaker/incoming', {}, r.caretaker)).body as Record<string, unknown>[];
-    expect(list).toEqual([{ ticketId: r.reportId, ref: r.reportId.slice(0, 8), status: 'assigned', people: 1, codeIssued: false }]);
+    expect(list).toEqual([{ ticketId: r.reportId, ref: r.reportId.slice(0, 8), status: 'assigned', people: 1, food: null, codeIssued: false }]);
     await call('POST', `/caretaker/tickets/${r.reportId}/code`, {}, r.caretaker);
     expect(((await call('GET', '/caretaker/incoming', {}, r.caretaker)).body as { codeIssued: boolean }[])[0]!.codeIssued).toBe(true);
     const other: Principal = { userId: 'care-2', groups: ['caretaker'], shelterId: 'shelter-fake-01' === r.caretaker.shelterId ? 'shelter-fake-02' : 'shelter-fake-01' };
@@ -137,6 +137,7 @@ describe('coordinator volunteer management', () => {
       approved: true,
       verified: false,
       kind: 'volunteer',
+      vehicleType: 'NONE',
     });
     expect((await call('POST', '/coordinator/volunteers/vol-fake-new/approve', { verified: true, kind: 'partner_vehicle' }, COORD)).body).toMatchObject({
       verified: true,

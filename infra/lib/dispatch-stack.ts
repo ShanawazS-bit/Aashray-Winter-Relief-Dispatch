@@ -46,6 +46,10 @@ export interface DispatchStackProps extends StackProps {
   handoffCodeDigits: number;
   acceptWaitMinutes: number;
   createGuardrail: boolean;
+  /** PLACEHOLDER food limits, kept in config until checked against official food safety guidance. */
+  foodMaxMinutes: number;
+  foodHotMinC: number;
+  foodColdMaxC: number;
   /** Optional coordinator email for P0 and P2 alerts (SNS email; never SMS). Confirm the subscription by email. */
   alertEmail?: string;
 }
@@ -108,6 +112,12 @@ export class DispatchStack extends Stack {
       partitionKey: { name: 'status', type: ddb.AttributeType.STRING },
       sortKey: { name: 'createdAt', type: ddb.AttributeType.NUMBER },
     });
+    // Sparse: only food runs carry donorId, so a donor reads only their own listings.
+    tickets.addGlobalSecondaryIndex({
+      indexName: 'byDonor',
+      partitionKey: { name: 'donorId', type: ddb.AttributeType.STRING },
+      sortKey: { name: 'createdAt', type: ddb.AttributeType.NUMBER },
+    });
     const supply = new ddb.Table(this, 'Supply', { ...tableDefaults, partitionKey: { name: 'pk', type: ddb.AttributeType.STRING } });
     // Matching and the supply map read by zone. Hold items have no zone, so they stay out of it.
     supply.addGlobalSecondaryIndex({
@@ -165,7 +175,9 @@ export class DispatchStack extends Stack {
       signInAliases: { email: true },
       autoVerify: { email: true },
       standardAttributes: { givenName: { required: true, mutable: true } },
-      customAttributes: { shelterId: new cognito.StringAttribute({ mutable: true }) },
+      // signupRole: what a self sign-up asked to be (volunteer or donor). Either way a coordinator
+      // must approve before they see or list anything.
+      customAttributes: { shelterId: new cognito.StringAttribute({ mutable: true }), signupRole: new cognito.StringAttribute({ mutable: false, maxLen: 16 }) },
       passwordPolicy: { minLength: 10 },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
       removalPolicy: RemovalPolicy.DESTROY,
@@ -174,9 +186,9 @@ export class DispatchStack extends Stack {
       authFlows: { userSrp: true },
       preventUserExistenceErrors: true,
       // shelterId is set by admins only; users may not write it.
-      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ givenName: true, email: true }),
+      writeAttributes: new cognito.ClientAttributes().withStandardAttributes({ givenName: true, email: true }).withCustomAttributes('signupRole'),
     });
-    for (const g of ['volunteer', 'coordinator', 'caretaker']) {
+    for (const g of ['volunteer', 'coordinator', 'caretaker', 'donor']) {
       new cognito.CfnUserPoolGroup(this, `Group-${g}`, { userPoolId: userPool.userPoolId, groupName: g });
     }
 
@@ -231,6 +243,10 @@ export class DispatchStack extends Stack {
         BUCKET: bucket.bucketName,
         HANDOFF_CODE_DIGITS: digitsParam.stringValue,
         ACCEPT_WAIT_MS: String(props.acceptWaitMinutes * 60_000),
+        // PLACEHOLDER food safety limits (cdk.json): confirm with official guidance before real use.
+        FOOD_MAX_MINUTES: String(props.foodMaxMinutes),
+        FOOD_HOT_MIN_C: String(props.foodHotMinC),
+        FOOD_COLD_MAX_C: String(props.foodColdMaxC),
       },
     };
     const fn = (id: string, file: string, handler: string, extra: Partial<lambda.FunctionProps> = {}) =>
@@ -288,6 +304,7 @@ export class DispatchStack extends Stack {
     const publicFn = fn('PublicApi', 'publicApi.ts', 'handler', { environment: { ALLOWED_ORIGIN: origins.join(',') } });
     const volunteerFn = fn('VolunteerApi', 'volunteerApi.ts', 'handler', { environment: { ALLOWED_ORIGIN: origins.join(','), PEPPER_SECRET_ARN: pepper.secretArn } });
     const caretakerFn = fn('CaretakerApi', 'caretakerApi.ts', 'handler', { environment: { ALLOWED_ORIGIN: origins.join(','), PEPPER_SECRET_ARN: pepper.secretArn } });
+    const donorFn = fn('DonorApi', 'donorApi.ts', 'handler', { environment: { ALLOWED_ORIGIN: origins.join(','), PEPPER_SECRET_ARN: pepper.secretArn } });
     const coordinatorFn = fn('CoordinatorApi', 'coordinatorApi.ts', 'handler', { environment: { ALLOWED_ORIGIN: origins.join(','), PEPPER_SECRET_ARN: pepper.secretArn } });
 
     // Anything that can escalate or close touches tickets, events, volunteers (release) and supply (release hold).
@@ -303,10 +320,15 @@ export class DispatchStack extends Stack {
     events.grantWriteData(publicFn);
     tickets.grantReadWriteData(caretakerFn);
     events.grantReadData(coordinatorFn);
-    for (const f of [volunteerFn, caretakerFn, coordinatorFn]) pepper.grantRead(f);
+    for (const f of [volunteerFn, caretakerFn, coordinatorFn, donorFn]) pepper.grantRead(f);
+    // Donors: create their food runs, read their own listings (byDonor), register themselves.
+    tickets.grantReadWriteData(donorFn);
+    events.grantWriteData(donorFn);
+    volunteers.grantReadWriteData(donorFn);
 
     // Images: each function gets only the prefixes it needs. Nobody but blur ever reads raw/.
     publicFn.addToRolePolicy(s3Policy(['s3:PutObject', 's3:DeleteObject'], ['raw/'])); // presign upload, delete a duplicate's photo unread
+    donorFn.addToRolePolicy(s3Policy(['s3:PutObject'], ['raw/'])); // presign the tray photo upload only: never reads it
     blurFn.addToRolePolicy(s3Policy(['s3:GetObject', 's3:DeleteObject'], ['raw/']));
     blurFn.addToRolePolicy(s3Policy(['s3:PutObject'], ['blurred/']));
     triageFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['blurred/']));
@@ -316,6 +338,7 @@ export class DispatchStack extends Stack {
     coordinatorFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['blurred/']));
     coordinatorFn.addToRolePolicy(s3Policy(['s3:DeleteObject'], ['blurred/', 'raw/', 'dropoff/']));
     for (const f of [publicFn, blurFn, volunteerFn]) key.grantEncryptDecrypt(f);
+    key.grantEncrypt(donorFn);
     for (const f of [triageFn, coordinatorFn]) key.grantDecrypt(f);
 
     blurFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['rekognition:DetectFaces', 'rekognition:DetectLabels'], resources: ['*'] }));
@@ -395,7 +418,7 @@ export class DispatchStack extends Stack {
         includeExecutionData: false, // never log task tokens or payloads
       },
     });
-    for (const f of [publicFn, coordinatorFn]) {
+    for (const f of [publicFn, coordinatorFn, donorFn]) {
       f.addEnvironment('STATE_MACHINE_ARN', machine.stateMachineArn);
       machine.grantStartExecution(f);
     }
@@ -495,6 +518,7 @@ export class DispatchStack extends Stack {
       ['volunteer', volunteerFn],
       ['caretaker', caretakerFn],
       ['coordinator', coordinatorFn],
+      ['donor', donorFn],
     ] as const) {
       const r = api.root.addResource(name).addResource('{proxy+}');
       const integ = new apigw.LambdaIntegration(f);

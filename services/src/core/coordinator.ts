@@ -1,4 +1,5 @@
-import { freshness } from '../lib/freshness.js';
+import { ticketFreshness } from './fresh.js';
+import { VEHICLE_TYPES, type VehicleType } from '../lib/food.js';
 import { inBBox, parseBBox, viewportCells, ZONE_PRECISION, type BBox } from '../lib/geo.js';
 import { pseudonymize } from '../lib/handoffCode.js';
 import { TERMINAL_STATES, type TicketState } from '../lib/states.js';
@@ -32,7 +33,7 @@ const CLOSE_REASONS = {
 const coord = (deps: Deps, p: Principal) => ({ actorRole: 'coordinator' as const, actorPseudoId: pseudonymize(deps.config.pepper, p.userId) });
 
 function view(deps: Deps, t: Ticket) {
-  const f = freshness({ baseConfidence: t.baseConfidence, lastConfirmedAtMs: t.lastConfirmedAt, nowMs: deps.clock.now() });
+  const f = ticketFreshness(t, deps.clock.now());
   // Never expose the task token, the code hash, or the quarantined raw image key.
   const { taskToken: _tok, handoff, rawImageKey: _raw, ...rest } = t;
   return {
@@ -164,10 +165,17 @@ export async function coordinatorVolunteers(deps: Deps, p: Principal | undefined
 export async function coordinatorApprove(deps: Deps, p: Principal | undefined, volunteerId: string, body: Record<string, unknown>) {
   requireGroup(p, 'coordinator');
   const approved = body.approved !== false;
-  const verified = body.verified === true;
-  const kind = body.kind === 'partner_vehicle' ? 'partner_vehicle' : 'volunteer';
-  if (!(await deps.repo.setVolunteerApproval(volunteerId, approved, verified, kind))) throw new HttpError(404, 'NOT_FOUND');
-  return { volunteerId, approved, verified, kind };
+  if (body.vehicleType !== undefined && !(VEHICLE_TYPES as readonly unknown[]).includes(body.vehicleType)) throw new HttpError(400, 'INVALID_VEHICLE');
+  const current = await deps.repo.getVolunteer(volunteerId);
+  if (!current) throw new HttpError(404, 'NOT_FOUND');
+  // Donors list food; they are never verified for runs and carry nothing.
+  const donor = current.kind === 'donor';
+  const verified = !donor && body.verified === true;
+  const kind = donor ? 'donor' : body.kind === 'partner_vehicle' ? 'partner_vehicle' : 'volunteer';
+  // The coordinator checks the vehicle: nobody can claim a van to get bulk runs.
+  const vehicleType: VehicleType = donor ? 'NONE' : ((body.vehicleType as VehicleType | undefined) ?? current.vehicleType ?? 'NONE');
+  if (!(await deps.repo.setVolunteerApproval(volunteerId, approved, verified, kind, vehicleType))) throw new HttpError(409, 'CONFLICT');
+  return { volunteerId, approved, verified, kind, vehicleType };
 }
 
 /** Supply inside the map viewport. */

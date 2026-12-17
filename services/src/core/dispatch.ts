@@ -1,3 +1,4 @@
+import { canCarry } from '../lib/food.js';
 /**
  * Tier 2 dispatch timing (Source-of-Truth §4.6, §8):
  *  - Wave dispatch: wake the closest 5 free volunteers, then 90 s later the next 10. Never a
@@ -33,7 +34,10 @@ async function nearbyFree(deps: Deps, t: Ticket): Promise<Volunteer[]> {
     seenSince: now - ON_SHIFT_MS,
   });
   const dist = (v: Volunteer) => (v.areaCell ? haversineKm(t, cellCentre(v.areaCell)) : Infinity);
-  return vols.sort((a, b) => dist(a) - dist(b) || a.volunteerId.localeCompare(b.volunteerId));
+  // Bulk vessels wake only volunteers with a car or van (set by a coordinator); packs wake anyone.
+  return vols
+    .filter((v) => v.kind !== 'donor' && (!t.food || canCarry(t.food.packaging, v.vehicleType)))
+    .sort((a, b) => dist(a) - dist(b) || a.volunteerId.localeCompare(b.volunteerId));
 }
 
 /**

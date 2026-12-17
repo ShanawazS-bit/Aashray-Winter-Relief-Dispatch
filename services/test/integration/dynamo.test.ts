@@ -52,6 +52,9 @@ function tableDefsFromStack(): Record<keyof Tables, Omit<CreateTableCommandInput
     webOrigins: ['http://localhost:5173'],
     handoffCodeDigits: 6,
     acceptWaitMinutes: 15,
+    foodMaxMinutes: 240,
+    foodHotMinC: 60,
+    foodColdMaxC: 5,
     createGuardrail: false,
   });
   const res = (Template.fromStack(stack).toJSON() as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> }).Resources;
@@ -152,6 +155,16 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     // Never below zero on any shard, and every release puts beds back where they came from.
     await Promise.all(ids.filter((_, i) => won[i]).map((id) => repo.releaseHold(id)));
     expect(await beds()).toBe(60);
+  });
+
+  it('food runs: byDonor lists only that donor, and dedupe never merges a report into a food run', async () => {
+    const food = { packaging: 'BULK_VESSELS' as const, portions: 20, cookedAt: ist(14), temperatureC: 65, safeUntil: ist(18), pickupName: 'x', donorId: 'donor-a' };
+    const mine = [ticket({ createdAt: ist(14) + 1, food, donorId: 'donor-a' }), ticket({ createdAt: ist(14) + 2, food, donorId: 'donor-a' })];
+    const theirs = ticket({ createdAt: ist(14) + 3, food: { ...food, donorId: 'donor-b' }, donorId: 'donor-b' });
+    for (const t of [...mine, theirs]) expect(await repo.createFoodRun(t, ev(t))).toBe(true);
+    expect(await repo.createFoodRun(mine[0]!, ev(mine[0]!))).toBe(false); // never twice
+    expect((await repo.listDonorListings('donor-a', 10)).map((t) => t.ticketId)).toEqual([mine[1]!.ticketId, mine[0]!.ticketId]);
+    expect(await repo.findOpenTicketsInCells([mine[0]!.geohash7])).toEqual([]);
   });
 
   it('buddy pairing is one transaction, single use, and invites stay out of the volunteer list', async () => {

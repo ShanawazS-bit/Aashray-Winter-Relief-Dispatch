@@ -8,6 +8,7 @@ interface Incoming {
   ref: string;
   status: string;
   people: number;
+  food: { packaging: 'INDIVIDUAL_PACKS' | 'BULK_VESSELS'; portions: number } | null;
   codeIssued: boolean;
 }
 
@@ -39,7 +40,11 @@ export default function Caretaker() {
       {list.data?.map((t) => (
         <article key={t.ticketId} className="card">
           <header><strong>Ref {t.ref}</strong> <span className="tag">{t.status.replace('_', ' ')}</span></header>
-          <p>{t.people} {t.people === 1 ? 'bed' : 'beds'} reserved</p>
+          {t.food ? (
+            <p>Food coming: {t.food.portions} {t.food.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels (have serving utensils ready)' : 'packed meals'}. Check it on arrival before giving the code.</p>
+          ) : (
+            <p>{t.people} {t.people === 1 ? 'bed' : 'beds'} reserved</p>
+          )}
           {codes[t.ticketId] ? (
             <p className="code" aria-live="polite">{codes[t.ticketId]!.code}<small>valid until {new Date(codes[t.ticketId]!.expiresAt).toLocaleTimeString()}</small></p>
           ) : (

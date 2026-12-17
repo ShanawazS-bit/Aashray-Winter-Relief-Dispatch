@@ -2,7 +2,7 @@ import { Amplify } from 'aws-amplify';
 import { fetchAuthSession, signIn, signOut, signUp, confirmSignUp } from 'aws-amplify/auth';
 import { AUTH_MODE, COGNITO } from './config';
 
-export type Role = 'volunteer' | 'coordinator' | 'caretaker';
+export type Role = 'volunteer' | 'coordinator' | 'caretaker' | 'donor';
 
 export interface DevIdentity {
   user: string;
@@ -48,7 +48,7 @@ export async function currentRoles(): Promise<Role[]> {
   }
   const s = await fetchAuthSession().catch(() => null);
   const groups = (s?.tokens?.idToken?.payload['cognito:groups'] as string[] | undefined) ?? [];
-  return groups.filter((g): g is Role => ['volunteer', 'coordinator', 'caretaker'].includes(g));
+  return groups.filter((g): g is Role => ['volunteer', 'coordinator', 'caretaker', 'donor'].includes(g));
 }
 
 export const cognito = { signIn, signOut, signUp, confirmSignUp };

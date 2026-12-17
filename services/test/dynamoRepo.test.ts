@@ -299,7 +299,7 @@ describe('DynamoRepo reads and remaining writes', () => {
 
   it('setVolunteerApproval is false for an unknown volunteer', async () => {
     ddb.on(UpdateCommand).rejects(condFail());
-    expect(await repo.setVolunteerApproval('ghost', true, false, 'volunteer')).toBe(false);
+    expect(await repo.setVolunteerApproval('ghost', true, false, 'volunteer', 'NONE')).toBe(false);
   });
 
   it('listVolunteers and listEvents return plain records without sort keys', async () => {

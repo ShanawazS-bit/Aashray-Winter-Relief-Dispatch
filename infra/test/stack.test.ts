@@ -14,6 +14,9 @@ beforeAll(() => {
     webOrigins: ['http://localhost:5173'],
     handoffCodeDigits: 6,
     acceptWaitMinutes: 15,
+    foodMaxMinutes: 240,
+    foodHotMinC: 60,
+    foodColdMaxC: 5,
     createGuardrail: true,
   });
   t = Template.fromStack(stack);
@@ -106,7 +109,16 @@ describe('infrastructure rules', () => {
 
     // Cedar policies load into a STRICT policy store, one resource per services/policies/*.cedar file.
     t.hasResourceProperties('AWS::VerifiedPermissions::PolicyStore', { ValidationSettings: { Mode: 'STRICT' } });
-    t.resourceCountIs('AWS::VerifiedPermissions::Policy', 3);
+    t.resourceCountIs('AWS::VerifiedPermissions::Policy', 6);
+
+    // Donors: their own group, a sparse byDonor index, and a role that can upload a tray photo
+    // but never read any image, and never touch supply.
+    t.hasResourceProperties('AWS::Cognito::UserPoolGroup', { GroupName: 'donor' });
+    t.hasResourceProperties('AWS::DynamoDB::Table', { GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'byDonor' })]) });
+    const donorPolicy = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('DonorApi'))![1]);
+    expect(donorPolicy).toContain('s3:PutObject');
+    expect(donorPolicy).not.toContain('s3:GetObject');
+    expect(donorPolicy).not.toMatch(/Supply/);
     expect(policies).toContain('verifiedpermissions:IsAuthorized');
     expect(policies).toContain('geo-routes:CalculateRouteMatrix');
     expect(policies).toContain('::provider/default');

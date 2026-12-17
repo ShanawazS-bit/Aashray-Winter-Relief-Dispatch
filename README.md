@@ -127,6 +127,10 @@ Cedar supply rules in Verified Permissions, Amazon Location road-time ranking, w
 
 Optional: `npx cdk deploy -c alertEmail=you@example.org` subscribes an address to both alert topics (confirm by email).
 
+## Food rescue
+
+Caterers sign up as food donors (a coordinator approves them) and list surplus food: packaging, portions, cooked time, temperature and a photo of the packed trays with the thermometer in shot. Individual packs can go with any volunteer. Bulk vessels go only with a volunteer whose coordinator-checked vehicle is a car or van, and only to a shelter kitchen or hunger spot that can serve them. The time and temperature limits in `infra/cdk.json` are placeholders until checked against official food safety guidance.
+
 ## Not built yet
 
-WebSocket live updates, CloudWatch RUM, food rescue, voice notes (Tier 3).
+WebSocket live updates, CloudWatch RUM, voice notes (Tier 3). Food packs delivered to individual people (packs go to meal points only).

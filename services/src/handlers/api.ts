@@ -5,7 +5,7 @@ import { route, type RouteGroup } from '../core/router.js';
 import { log } from '../lib/log.js';
 
 const MAX_BODY = 16 * 1024;
-const GROUPS: Group[] = ['volunteer', 'coordinator', 'caretaker'];
+const GROUPS: Group[] = ['volunteer', 'coordinator', 'caretaker', 'donor'];
 
 /** Principal comes ONLY from the Cognito authorizer's verified claims. */
 export function principalFrom(event: APIGatewayProxyEvent): Principal | undefined {

@@ -13,7 +13,8 @@ export interface TicketPreview {
   urgency: number | null;
   confidence: string;
   ageMinutes: number;
-  supplyType: 'shelter_bed' | 'blanket_bundle' | null;
+  supplyType: 'shelter_bed' | 'blanket_bundle' | 'meal_point' | null;
+  food: { packaging: 'INDIVIDUAL_PACKS' | 'BULK_VESSELS'; portions: number; vehicleRequired: boolean; minutesLeft: number } | null;
   destinationName: string | null;
   night: boolean;
   waitingForSecond: boolean;
@@ -89,13 +90,20 @@ function BuddyPanel({ me, onChange }: { me: Me; onChange: () => Promise<unknown>
   );
 }
 
-export const supplyLabel = (t: TicketPreview['supplyType']) => (t === 'shelter_bed' ? 'Shelter bed' : t === 'blanket_bundle' ? 'Blanket bundle' : '—');
+export const supplyLabel = (t: TicketPreview['supplyType']) =>
+  t === 'shelter_bed' ? 'Shelter bed' : t === 'blanket_bundle' ? 'Blanket bundle' : t === 'meal_point' ? 'Deliver food to' : '—';
 
 export function TicketCard({ t, children }: { t: TicketPreview; children?: React.ReactNode }) {
   return (
     <article className={`card ticket urgency-${t.urgency ?? 0}`}>
       <header>
-        <strong>{t.headcount ?? '?'} {t.headcount === 1 ? 'person' : 'people'}</strong>
+        {t.food ? (
+          <strong>Food run: {t.food.portions} {t.food.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels' : 'packed meals'}</strong>
+        ) : (
+          <strong>{t.headcount ?? '?'} {t.headcount === 1 ? 'person' : 'people'}</strong>
+        )}
+        {t.food?.vehicleRequired && <span className="tag warn">Car or van needed</span>}
+        {t.food && <span className="tag">{t.food.minutesLeft} min left</span>}
         <span className="tag">Urgency {t.urgency ?? '?'}</span>
         {t.night && <span className="tag night">Night: team of 2</span>}
         {t.waitingForSecond && <span className="tag warn">Needs a second volunteer</span>}

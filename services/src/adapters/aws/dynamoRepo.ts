@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { ZONE_PRECISION } from '../../lib/geo.js';
 import { log } from '../../lib/log.js';
+import type { VehicleType } from '../../lib/food.js';
 import { planAcrossShards, shardKey, type ShardTake } from '../../lib/shards.js';
 import type { SupplyItem } from '../../lib/match.js';
 import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
@@ -146,7 +147,8 @@ export class DynamoRepo implements Repo {
     const candidates = await this.listOpenInCells(cells, DEDUPE_STATES);
     // GSI is eventually consistent: re-read each candidate strongly.
     const full = await Promise.all(candidates.map((t) => this.getTicket(t.ticketId)));
-    return full.filter((t): t is Ticket => !!t && DEDUPE_STATES.includes(t.status));
+    // A food run is never a duplicate target: a report at a caterer's door is its own ticket.
+    return full.filter((t): t is Ticket => !!t && DEDUPE_STATES.includes(t.status) && !t.food);
   }
 
   async listOpenInCells(cells: string[], statuses?: TicketState[]) {
@@ -229,6 +231,37 @@ export class DynamoRepo implements Repo {
       if (isCondFail(e)) return { kind: 'locked' };
       throw e;
     }
+  }
+
+  async createFoodRun(ticket: Ticket, event: TicketEvent) {
+    try {
+      await this.doc.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            { Put: { TableName: this.t.tickets, Item: { pk: ticket.ticketId, ...ticket }, ConditionExpression: 'attribute_not_exists(pk)' } },
+            this.eventPut(event, ticket.version),
+          ],
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
+  }
+
+  async listDonorListings(donorId: string, limit: number) {
+    const items = await this.queryAll(
+      {
+        TableName: this.t.tickets,
+        IndexName: 'byDonor',
+        KeyConditionExpression: 'donorId = :d',
+        ScanIndexForward: false,
+        ExpressionAttributeValues: { ':d': donorId },
+      },
+      limit,
+    );
+    return items.map((i) => strip<Ticket>(i)!);
   }
 
   async confirmDuplicate(ticketId: string, confirmedAtMs: number, nowMs: number, flagChild: boolean) {
@@ -737,15 +770,16 @@ export class DynamoRepo implements Repo {
     }
   }
 
-  async setVolunteerApproval(volunteerId: string, approved: boolean, verified: boolean, kind: Volunteer['kind']) {
+  async setVolunteerApproval(volunteerId: string, approved: boolean, verified: boolean, kind: Volunteer['kind'], vehicleType: VehicleType) {
     try {
       await this.doc.send(
         new UpdateCommand({
           TableName: this.t.volunteers,
           Key: { volunteerId },
-          UpdateExpression: 'SET approved = :a, verified = :v, kind = :k',
-          ConditionExpression: 'attribute_exists(volunteerId)',
-          ExpressionAttributeValues: { ':a': approved, ':v': verified, ':k': kind },
+          UpdateExpression: 'SET approved = :a, verified = :v, kind = :k, vehicleType = :vt',
+          // Donor and volunteer records never change into each other.
+          ConditionExpression: 'attribute_exists(volunteerId) AND ((kind = :donor) = (:k = :donor))',
+          ExpressionAttributeValues: { ':a': approved, ':v': verified, ':k': kind, ':vt': vehicleType, ':donor': 'donor' },
         }),
       );
       return true;

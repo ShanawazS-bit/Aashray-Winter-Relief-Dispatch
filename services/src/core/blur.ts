@@ -14,15 +14,17 @@ export interface BlurResult {
 /**
  * Pixelate every face and person box, then re-encode as a fresh JPEG so no EXIF
  * (GPS, device) survives. If nothing was detected we cannot know whether a face
- * was missed, so the WHOLE frame is pixelated and the caller escalates.
+ * was missed, so the WHOLE frame is pixelated and the caller escalates. A food tray photo
+ * (`wholeFrameIfNone: false`) is not expected to show anyone: with nothing detected it is only
+ * re-encoded, so the trays stay visible.
  */
-export async function blurImage(input: Uint8Array, boxes: Box[]): Promise<BlurResult> {
+export async function blurImage(input: Uint8Array, boxes: Box[], opts: { wholeFrameIfNone?: boolean } = {}): Promise<BlurResult> {
   const img = await Jimp.read(Buffer.from(input));
   if (img.bitmap.width > MAX_WIDTH) img.resize({ w: MAX_WIDTH });
   const W = img.bitmap.width;
   const H = img.bitmap.height;
 
-  const fullFrame = boxes.length === 0;
+  const fullFrame = boxes.length === 0 && opts.wholeFrameIfNone !== false;
   const regions = fullFrame ? [{ left: 0, top: 0, width: 1, height: 1 }] : boxes;
 
   for (const b of regions) {

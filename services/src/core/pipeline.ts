@@ -1,4 +1,3 @@
-import { freshness } from '../lib/freshness.js';
 import { zonesAround } from '../lib/geo.js';
 import { log } from '../lib/log.js';
 import { rankSupply } from '../lib/match.js';
@@ -8,6 +7,7 @@ import type { TicketState } from '../lib/states.js';
 import { decideRoute, parseModelJson, priorityScore, validateTriage } from '../lib/triage.js';
 import { sendWave } from './dispatch.js';
 import { StepError } from './errors.js';
+import { ticketFreshness } from './fresh.js';
 import type { Deps, Ticket } from './ports.js';
 
 export type StepResult = { next: 'continue' | 'stop' };
@@ -92,7 +92,8 @@ export async function blurStep(deps: Deps, ticketId: string): Promise<StepResult
     const raw = await deps.images.get(t.rawImageKey);
     const { faces, people } = await deps.detector.detect(raw);
     const { blurImage } = await import('./blur.js'); // loaded lazily: only the blur function pays for jimp
-    result = await blurImage(raw, [...faces, ...people]);
+    // Tray photos: blur anyone in shot, but a photo with nobody in it is not suspicious.
+    result = await blurImage(raw, [...faces, ...people], { wholeFrameIfNone: !t.food });
   } catch {
     throw new StepError('BLUR_FAILED');
   }
@@ -126,6 +127,7 @@ export async function triageStep(deps: Deps, ticketId: string): Promise<StepResu
   const t = await mustGet(deps, ticketId);
   if (t.status !== 'received') return { next: t.status === 'triaged' ? 'continue' : 'stop' };
   if (!t.blurredImageKey) throw new StepError('NO_BLURRED_IMAGE');
+  if (t.food) return foodCheckStep(deps, t);
 
   let text: string;
   try {
@@ -168,6 +170,30 @@ export async function triageStep(deps: Deps, ticketId: string): Promise<StepResu
 }
 
 /**
+ * Step 2 for a food run: no model, only code. The listing was validated at intake; here the
+ * tray photo exists (blurred) and the food is re-checked against the time limit, because the
+ * workflow may have waited. Food past its limit is never dispatched.
+ */
+async function foodCheckStep(deps: Deps, t: Ticket): Promise<StepResult> {
+  const now = deps.clock.now();
+  if (now >= t.food!.safeUntil) {
+    await escalate(deps, t.ticketId, 'FOOD_TOO_OLD', 'P2', ['received']);
+    return { next: 'stop' };
+  }
+  const updated = await deps.repo.transition({
+    ticketId: t.ticketId,
+    from: ['received'],
+    expectedVersion: t.version,
+    to: 'triaged',
+    set: { urgency: 2, priority: priorityScore(2, 1) },
+    event: { ...SYSTEM, reasonCode: 'FOOD_CHECKED' },
+    nowMs: now,
+  });
+  if (!updated) throw new StepError('CONCURRENT_UPDATE');
+  return { next: 'continue' };
+}
+
+/**
  * Step 3. Deterministic eligibility, distance ranking, and a conditional-write hold.
  * Stale tickets are never dispatched.
  */
@@ -181,7 +207,11 @@ export async function matchStep(deps: Deps, ticketId: string): Promise<StepResul
   }
   const now = deps.clock.now();
 
-  const f = freshness({ baseConfidence: t.baseConfidence, lastConfirmedAtMs: t.lastConfirmedAt, nowMs: now });
+  const f = ticketFreshness(t, now);
+  if (f.stale && t.food) {
+    await escalate(deps, ticketId, 'FOOD_TOO_OLD', 'P2', ['triaged']);
+    return { next: 'stop' };
+  }
   if (f.stale) {
     await deps.repo.transition({
       ticketId,
@@ -193,16 +223,22 @@ export async function matchStep(deps: Deps, ticketId: string): Promise<StepResul
     return { next: 'stop' };
   }
 
-  const headcount = t.triage?.headcount ?? 1;
+  const headcount = t.food ? t.food.portions : (t.triage?.headcount ?? 1);
+  const food = t.food && {
+    packaging: t.food.packaging,
+    portions: t.food.portions,
+    cookedAt: t.food.cookedAt,
+    maxMinutesSinceCooked: deps.config.food.maxMinutesSinceCooked,
+  };
   // Only the 3x3 block of zones around the ticket (>= 19.5 km each way, more than MAX_MATCH_KM),
   // and only stock the index says is dispatchable. rankSupply re-checks eligibility in code.
   const nearby = await deps.repo.listSupplyInZones(zonesAround(t.lat, t.lng), { dispatchableAt: now });
   // Code checks the hard stock facts first; Cedar policies then decide (both must allow).
-  const prefiltered = rankSupply(nearby, { lat: t.lat, lng: t.lng, headcount }, now);
+  const prefiltered = rankSupply(nearby, { lat: t.lat, lng: t.lng, headcount, food }, now);
   let decisions: boolean[];
   try {
     decisions = await deps.policy.allowed(
-      { ticketId, headcount, safeguarding: t.safeguarding, nightRun: false },
+      { ticketId, headcount, safeguarding: t.safeguarding, nightRun: false, food },
       prefiltered,
       now,
     );
@@ -244,7 +280,7 @@ export async function matchStep(deps: Deps, ticketId: string): Promise<StepResul
     return { next: 'continue' };
   }
 
-  await escalate(deps, ticketId, 'NO_SUPPLY', 'P2', ['triaged']);
+  await escalate(deps, ticketId, t.food ? 'NO_MEAL_POINT' : 'NO_SUPPLY', 'P2', ['triaged']);
   return { next: 'stop' };
 }
 

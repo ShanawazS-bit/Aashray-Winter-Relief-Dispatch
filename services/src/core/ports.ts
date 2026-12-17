@@ -1,3 +1,4 @@
+import type { FoodDetails, FoodLimits, VehicleType } from '../lib/food.js';
 import type { Confidence } from '../lib/freshness.js';
 import type { StoredCode } from '../lib/handoffCode.js';
 import type { SupplyItem, SupplyType } from '../lib/match.js';
@@ -62,6 +63,13 @@ export interface Ticket {
   closeReason?: string;
   /** Count of workflow starts, used to name executions uniquely on requeue. */
   dispatchAttempt: number;
+  /**
+   * Food run (a donor's listing): pickup at lat/lng, delivery to a meal point. Absent on
+   * citizen reports. Expires at food.safeUntil instead of the report freshness clock.
+   */
+  food?: FoodDetails;
+  /** Food runs only: the donor (Cognito sub). Partition key of the sparse `byDonor` index. */
+  donorId?: string;
 }
 
 export interface ReportRecord {
@@ -76,7 +84,10 @@ export interface Volunteer {
   displayName: string;
   approved: boolean;
   verified: boolean;
-  kind: 'volunteer' | 'partner_vehicle';
+  /** 'donor' records are caterers who list food; they never see or take runs. */
+  kind: 'volunteer' | 'partner_vehicle' | 'donor';
+  /** Set by a coordinator at approval. CAR or VAN is needed for bulk vessels. */
+  vehicleType?: VehicleType;
   activeTicketId?: string;
   fakeSeed?: boolean;
   /**
@@ -96,7 +107,7 @@ export interface Volunteer {
 export interface TicketEvent {
   ticketId: string;
   timestamp: number;
-  actorRole: 'reporter' | 'system' | 'volunteer' | 'coordinator' | 'caretaker';
+  actorRole: 'reporter' | 'system' | 'volunteer' | 'coordinator' | 'caretaker' | 'donor';
   actorPseudoId: string;
   fromState: TicketState | 'none';
   toState: TicketState;
@@ -187,7 +198,12 @@ export interface Repo {
   countBuddyJoinFailure(volunteerId: string, max: number): Promise<boolean>;
   /** Record a volunteer's rough area (geohash-5 cell and its geohash-4 zone). */
   setVolunteerArea(volunteerId: string, cell: string, zone: string, atMs: number): Promise<void>;
-  setVolunteerApproval(volunteerId: string, approved: boolean, verified: boolean, kind: Volunteer['kind']): Promise<boolean>;
+  /** A donor stays a donor (condition on the write): approval never turns one into a volunteer. */
+  setVolunteerApproval(volunteerId: string, approved: boolean, verified: boolean, kind: Volunteer['kind'], vehicleType: VehicleType): Promise<boolean>;
+  /** A donor's own listings, newest first, from the sparse `byDonor` index. */
+  listDonorListings(donorId: string, limit: number): Promise<Ticket[]>;
+  /** Create a food run ticket (never deduped: each listing is its own run). */
+  createFoodRun(ticket: Ticket, event: TicketEvent): Promise<boolean>;
 
   listEvents(ticketId: string): Promise<TicketEvent[]>;
 }
@@ -268,5 +284,7 @@ export interface Deps {
     handoffCodeDigits: number;
     maxUploadBytes: number;
     acceptWaitMs: number;
+    /** PLACEHOLDER food safety limits (config, not code): confirm with official guidance. */
+    food: FoodLimits;
   };
 }

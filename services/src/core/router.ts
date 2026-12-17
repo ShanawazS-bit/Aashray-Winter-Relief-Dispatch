@@ -3,6 +3,7 @@ import * as C from './coordinator.js';
 import { HttpError } from './errors.js';
 import type { Deps } from './ports.js';
 import { getStatus, requestUpload, submitReport } from './report.js';
+import * as F from './food.js';
 import * as V from './volunteer.js';
 
 export interface ApiRequest {
@@ -22,7 +23,7 @@ export interface ApiResponse {
 
 type Handler = (deps: Deps, req: ApiRequest, params: string[]) => Promise<unknown>;
 
-export type RouteGroup = 'public' | 'volunteer' | 'coordinator' | 'caretaker';
+export type RouteGroup = 'public' | 'volunteer' | 'coordinator' | 'caretaker' | 'donor';
 
 interface Route {
   group: RouteGroup;
@@ -49,6 +50,11 @@ export const ROUTES: Route[] = [
     handler: (d, r, [id]) => getStatus(d, id!, r.headers['x-status-token']),
   },
 
+  { group: 'donor', method: 'POST', pattern: /^\/donor\/register$/, handler: (d, r) => F.registerDonor(d, r.principal) },
+  { group: 'donor', method: 'GET', pattern: /^\/donor\/me$/, handler: (d, r) => F.getDonorMe(d, r.principal) },
+  { group: 'donor', method: 'POST', pattern: /^\/donor\/listings\/upload$/, handler: (d, r) => F.requestListingUpload(d, r.principal, r.body) },
+  { group: 'donor', method: 'POST', pattern: /^\/donor\/listings$/, handler: (d, r) => F.createListing(d, r.principal, r.body) },
+  { group: 'donor', method: 'GET', pattern: /^\/donor\/listings$/, handler: (d, r) => F.listDonorListings(d, r.principal) },
   { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/register$/, handler: (d, r) => V.registerVolunteer(d, r.principal) },
   { group: 'volunteer', method: 'GET', pattern: /^\/volunteer\/me$/, handler: (d, r) => V.getMe(d, r.principal) },
   { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/buddy\/invite$/, handler: (d, r) => V.buddyInvite(d, r.principal) },

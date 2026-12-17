@@ -17,6 +17,22 @@ const event = (triggerSource: string) =>
 beforeEach(() => cognito.reset());
 
 describe('post-confirmation trigger', () => {
+  it('a sign-up that asked to list food joins the donor group (still needs approval)', async () => {
+    cognito.on(AdminAddUserToGroupCommand).resolves({});
+    const e = event('PostConfirmation_ConfirmSignUp');
+    (e.request.userAttributes as Record<string, string>)['custom:signupRole'] = 'donor';
+    await handler(e);
+    expect(cognito.commandCalls(AdminAddUserToGroupCommand)[0]!.args[0].input.GroupName).toBe('donor');
+  });
+
+  it('any other signupRole value still means volunteer (never coordinator or caretaker)', async () => {
+    cognito.on(AdminAddUserToGroupCommand).resolves({});
+    const e = event('PostConfirmation_ConfirmSignUp');
+    (e.request.userAttributes as Record<string, string>)['custom:signupRole'] = 'coordinator';
+    await handler(e);
+    expect(cognito.commandCalls(AdminAddUserToGroupCommand)[0]!.args[0].input.GroupName).toBe('volunteer');
+  });
+
   it('puts a self sign-up into the volunteer group and returns the event to Cognito', async () => {
     cognito.on(AdminAddUserToGroupCommand).resolves({});
     const e = event('PostConfirmation_ConfirmSignUp');

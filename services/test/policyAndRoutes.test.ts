@@ -30,7 +30,14 @@ describe('Cedar policies (services/policies)', () => {
 
   it('validate strictly against the schema, as the policy store requires', () => {
     expect(validatePolicies()).toEqual([]);
-    expect(Object.keys(loadPolicyFiles().policies).sort()).toEqual(['allocate-in-range', 'forbid-safeguarding', 'forbid-short-shelter']);
+    expect(Object.keys(loadPolicyFiles().policies).sort()).toEqual([
+      'allocate-in-range',
+      'forbid-bulk-without-service',
+      'forbid-food-over-limit',
+      'forbid-safeguarding',
+      'forbid-short-shelter',
+      'forbid-wrong-run-type',
+    ]);
   });
 
   it('allow in-range, in-stock, active supply', async () => {
@@ -81,13 +88,38 @@ describe('Cedar policies (services/policies)', () => {
       const headcount = c.item.type === 'shelter_bed' ? c.quantity : c.quantity * 2;
       got[i] = (await cedar.allowed(ticket({ headcount }), [c], NOW))[0]!;
     }
+    // Food runs: packs or bulk, against beds, blankets and meal points with or without utensils.
+    for (let i = 0; i < 1500; i++) {
+      const portions = 1 + Math.floor(rnd() * 60);
+      const food = {
+        packaging: rnd() < 0.5 ? ('BULK_VESSELS' as const) : ('INDIVIDUAL_PACKS' as const),
+        portions,
+        cookedAt: NOW - Math.floor(rnd() * 300) * 60_000 - Math.floor(rnd() * 60_000),
+        maxMinutesSinceCooked: 240,
+      };
+      const kind = rnd();
+      const it3 = item({
+        itemId: `f${i}`,
+        type: kind < 0.7 ? 'meal_point' : kind < 0.85 ? 'shelter_bed' : 'blanket_bundle',
+        available: Math.floor(rnd() * 90),
+        servesBulk: rnd() < 0.5,
+        active: rnd() < 0.1 ? false : undefined,
+      });
+      const distanceKm = Math.round(rnd() * 16_000) / 1000;
+      const c = { item: it3, distanceKm, quantity: quantityFor(it3.type, portions) };
+      expected.push(isEligible(it3, { lat: 0, lng: 0, headcount: portions, distanceKm, nowMs: NOW, food }));
+      got.push((await cedar.allowed(ticket({ headcount: portions, food }), [c], NOW))[0]!);
+      cases.push(c);
+    }
+    // Reports never get a meal point.
+    expect(expected.filter((e, i) => e && cases[i]!.item.type === 'meal_point' && i < 3000)).toEqual([]);
     const disagreements = expected.flatMap((e, i) => (e === got[i] ? [] : [{ i, e, g: got[i], c: cases[i] }]));
     expect(disagreements.slice(0, 3)).toEqual([]);
   });
 
   it('pass computed values (metres, minutes left, hours since confirmed), never coordinates', () => {
     const r = allocateRequest(ticket(), cand(item({ safeUntil: NOW + 90 * 60_000, lastConfirmed: NOW - 7 * 3_600_000 }), 3.2567), NOW);
-    expect(r.context).toEqual({ distanceMeters: 3257, quantityNeeded: 2, secondsUntilUnsafe: 5400, hoursSinceConfirmed: 7 });
+    expect(r.context).toEqual({ distanceMeters: 3257, quantityNeeded: 2, secondsUntilUnsafe: 5400, hoursSinceConfirmed: 7, minutesSinceCooked: 0, maxFoodMinutes: 1e9 });
     expect(JSON.stringify(r)).not.toContain('28.62');
   });
 });

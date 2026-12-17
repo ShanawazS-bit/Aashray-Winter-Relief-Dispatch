@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { freshness } from '../lib/freshness.js';
+import { ticketFreshness } from './fresh.js';
 import { cellCentre, haversineKm, isGeohash, NEAR_PRECISION, ZONE_PRECISION, zonesAroundCell } from '../lib/geo.js';
 import { checkCode, generateCode, hashCode, newStoredCode, pseudonymize } from '../lib/handoffCode.js';
+import { canCarry, mealPointId, needsVehicle } from '../lib/food.js';
 import { decideAccept, estimateRunMs, isNightRun } from '../lib/nightRule.js';
 import type { TicketState } from '../lib/states.js';
 import { requireGroup, type Principal } from './auth.js';
@@ -19,11 +20,13 @@ export const INBOX_RADIUS_KM = 20;
 export const INBOX_LIMIT = 50;
 
 /** Coordinator approval gates EVERYTHING a volunteer can see. Enforced here, not in the UI. */
-async function approvedVolunteer(deps: Deps, p: Principal | undefined): Promise<Volunteer> {
+type RunVolunteer = Volunteer & { kind: 'volunteer' | 'partner_vehicle' };
+
+async function approvedVolunteer(deps: Deps, p: Principal | undefined): Promise<RunVolunteer> {
   const who = requireGroup(p, 'volunteer');
   const v = await deps.repo.getVolunteer(who.userId);
-  if (!v || !v.approved) throw new HttpError(403, 'NOT_APPROVED');
-  return v;
+  if (!v || !v.approved || v.kind === 'donor') throw new HttpError(403, 'NOT_APPROVED');
+  return v as RunVolunteer;
 }
 
 const actor = (deps: Deps, id: string) => ({ actorRole: 'volunteer' as const, actorPseudoId: pseudonymize(deps.config.pepper, id) });
@@ -32,14 +35,27 @@ function onTeam(t: Ticket, id: string) {
   return (t.team ?? []).includes(id);
 }
 
+/** A shelter transfer, and any food delivery, closes only with the caretaker's code. */
+const needsHandoffCode = (t: Ticket) => t.supplyHold?.type === 'shelter_bed' || t.supplyHold?.type === 'meal_point';
+
 function isStale(deps: Deps, t: Ticket) {
-  return freshness({ baseConfidence: t.baseConfidence, lastConfirmedAtMs: t.lastConfirmedAt, nowMs: deps.clock.now() });
+  return ticketFreshness(t, deps.clock.now());
 }
 
 /** Preview for unassigned volunteers: coarse area only, no exact location, no image. */
 function preview(deps: Deps, t: Ticket, me: string) {
   const f = isStale(deps, t);
+  const now = deps.clock.now();
   return {
+    // Food run: what to carry and how long the food stays within its limit. No donor identity.
+    food: t.food
+      ? {
+          packaging: t.food.packaging,
+          portions: t.food.portions,
+          vehicleRequired: needsVehicle(t.food.packaging),
+          minutesLeft: Math.max(0, Math.floor((t.food.safeUntil - now) / 60_000)),
+        }
+      : null,
     ticketId: t.ticketId,
     status: t.status,
     area: t.geohash6,
@@ -122,13 +138,15 @@ export async function getVolunteerTicket(deps: Deps, p: Principal | undefined, t
       assignedToMe: true,
       lat: t.lat,
       lng: t.lng,
+      // Food run: lat/lng is the pickup, the destination is the meal point. Check the food at pickup.
+      pickupName: t.food?.pickupName ?? null,
       landmarks: t.triage?.landmarks ?? [],
       teamSize: t.team?.length ?? 1,
       destination: t.supplyHold
         ? { name: t.supplyHold.name, type: t.supplyHold.type, lat: t.supplyHold.lat, lng: t.supplyHold.lng, quantity: t.supplyHold.quantity }
         : null,
       blurredImageUrl: t.blurredImageKey ? await deps.images.presignView(t.blurredImageKey) : null,
-      requiresHandoffCode: t.supplyHold?.type === 'shelter_bed',
+      requiresHandoffCode: needsHandoffCode(t),
     };
   }
   if (OPEN.includes(t.status) && !t.safeguarding && (!t.nightRun || v.verified)) {
@@ -158,6 +176,11 @@ export async function acceptTicket(deps: Deps, p: Principal | undefined, ticketI
   const distanceKm = t.supplyHold ? haversineKm(t, t.supplyHold) : 5;
   const night = t.nightRun === true || isNightRun(now, now + estimateRunMs(distanceKm));
   const buddy = await pairedBuddy(deps, v);
+  // Bulk vessels: whoever opens the run (alone, as a pair, or the first of two at night) brings a
+  // car or van. A second night volunteer joins the team that already has one.
+  if (t.food && t.status === 'matching' && !canCarry(t.food.packaging, v.vehicleType) && !(buddy && canCarry(t.food.packaging, buddy.vehicleType))) {
+    throw new HttpError(409, 'VEHICLE_REQUIRED');
+  }
   const decision = decideAccept({
     night,
     current: t.status,
@@ -279,7 +302,7 @@ export async function closeByVolunteer(deps: Deps, p: Principal | undefined, tic
     if (typeof photoKey !== 'string' || !photoKey.startsWith(dropoffPrefix(ticketId)) || !(await deps.images.exists(photoKey))) {
       throw new HttpError(400, 'PHOTO_REQUIRED');
     }
-    if (t.supplyHold?.type === 'shelter_bed') {
+    if (needsHandoffCode(t)) {
       const code = typeof body.code === 'string' ? body.code : '';
       const now = deps.clock.now();
       // Count the attempt FIRST (conditional on version), then judge it.
@@ -310,12 +333,12 @@ const BUDDY_CODE_DIGITS = 6;
 const buddyHash = (deps: Deps, code: string) => hashCode(deps.config.pepper, 'buddy-invite', code);
 
 /** The partner, if the pairing is intact. A partner on a run blocks the pair from accepting. */
-async function pairedBuddy(deps: Deps, v: Volunteer): Promise<Volunteer | undefined> {
+async function pairedBuddy(deps: Deps, v: Volunteer): Promise<RunVolunteer | undefined> {
   if (!v.buddyId) return undefined;
   const b = await deps.repo.getVolunteer(v.buddyId);
-  if (!b || b.buddyId !== v.volunteerId || !b.approved) return undefined; // broken pairing: accept alone
+  if (!b || b.buddyId !== v.volunteerId || !b.approved || b.kind === 'donor') return undefined; // broken pairing: accept alone
   if (b.activeTicketId) throw new HttpError(409, 'BUDDY_BUSY');
-  return b;
+  return b as RunVolunteer;
 }
 
 /** Create a 6-digit pairing code for a buddy to enter. Stored hashed; valid 10 minutes; single use. */
@@ -368,24 +391,29 @@ function requireCaretaker(p: Principal | undefined): Principal & { shelterId: st
   return who as Principal & { shelterId: string };
 }
 
-/** Caretakers see incoming runs for their shelter only, with no location data. */
+/** Caretakers see incoming runs for their place only (people for a bed, food for its meal point), with no location data. */
 export async function caretakerIncoming(deps: Deps, p: Principal | undefined) {
   const who = requireCaretaker(p);
-  const tickets = await deps.repo.listByStatus(ON_RUN, { holdItemId: who.shelterId });
-  return tickets.map((t) => ({
-      ticketId: t.ticketId,
-      ref: t.ticketId.slice(0, 8),
-      status: t.status,
-      people: t.supplyHold?.quantity ?? 1,
-      codeIssued: !!t.handoff && !t.handoff.used,
-    }));
+  const [people, food] = await Promise.all([
+    deps.repo.listByStatus(ON_RUN, { holdItemId: who.shelterId }),
+    deps.repo.listByStatus(ON_RUN, { holdItemId: mealPointId(who.shelterId) }),
+  ]);
+  return [...people, ...food].map((t) => ({
+    ticketId: t.ticketId,
+    ref: t.ticketId.slice(0, 8),
+    status: t.status,
+    people: t.food ? 0 : (t.supplyHold?.quantity ?? 1),
+    food: t.food ? { packaging: t.food.packaging, portions: t.food.portions } : null,
+    codeIssued: !!t.handoff && !t.handoff.used,
+  }));
 }
 
 /** Server-generated, single-use, expiring code, stored hashed. Plaintext returned exactly once. */
 export async function caretakerIssueCode(deps: Deps, p: Principal | undefined, ticketId: string) {
   const who = requireCaretaker(p);
   const t = await deps.repo.getTicket(ticketId);
-  if (!t || !ON_RUN.includes(t.status) || t.supplyHold?.itemId !== who.shelterId) throw new HttpError(404, 'NOT_FOUND');
+  const mine = t?.supplyHold && (t.supplyHold.itemId === who.shelterId || t.supplyHold.itemId === mealPointId(who.shelterId));
+  if (!t || !ON_RUN.includes(t.status) || !mine) throw new HttpError(404, 'NOT_FOUND');
   if ((t.handoffCodesIssued ?? 0) >= MAX_CODES_PER_TICKET) throw new HttpError(429, 'TOO_MANY_CODES');
   const now = deps.clock.now();
   const code = generateCode(deps.config.handoffCodeDigits);

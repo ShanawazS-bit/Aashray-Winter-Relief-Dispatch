@@ -10,6 +10,7 @@ interface RunView extends TicketPreview {
   lat?: number;
   lng?: number;
   landmarks?: string[];
+  pickupName?: string | null;
   teamSize?: number;
   destination?: { name: string; type: string; lat: number; lng: number; quantity: number } | null;
   blurredImageUrl?: string | null;
@@ -67,8 +68,15 @@ export default function Run() {
       {t.night && <p className="warn">Night run: stay with your partner the whole time. Team of {t.teamSize}.</p>}
       <section className="card">
         <h2>Pick up</h2>
-        {t.blurredImageUrl && <img className="preview" src={t.blurredImageUrl} alt="Blurred photo from the report" />}
-        <p>{t.headcount} {t.headcount === 1 ? 'person' : 'people'} · {t.landmarks?.join(', ')}</p>
+        {t.blurredImageUrl && <img className="preview" src={t.blurredImageUrl} alt={t.food ? 'Photo of the packed trays' : 'Blurred photo from the report'} />}
+        {t.food ? (
+          <>
+            <p>{t.pickupName}: {t.food.portions} {t.food.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels' : 'packed meals'}, {t.food.minutesLeft} min left</p>
+            <p className="warn">Check the food at pickup: hot food still hot, cold food still cold, packed as in the photo. If not, close as "not found" and do not deliver it.</p>
+          </>
+        ) : (
+          <p>{t.headcount} {t.headcount === 1 ? 'person' : 'people'} · {t.landmarks?.join(', ')}</p>
+        )}
         {t.lat !== undefined && t.lng !== undefined && <a className="button secondary" href={geoLink(t.lat, t.lng)}>Open in maps</a>}
       </section>
       {t.destination && (
