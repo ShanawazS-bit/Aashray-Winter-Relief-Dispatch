@@ -135,7 +135,14 @@ Caterers sign up as food donors (a coordinator approves them) and list surplus f
 
 Citizens can report on WhatsApp: send a photo and a location pin (type CHILD if a child may be involved, STATUS to check). Mess managers who linked their number on the donor page can list food with a voice note in Hindi or English, then the tray photo. Both use the same pipeline as the app. Photos pass through Meta before we blur them.
 
-To switch it on: link a WhatsApp Business Account in the AWS End User Messaging Social console (Meta's sign-up and business verification), then deploy with `-c whatsappWabaId=waba-... -c whatsappPhoneNumberId=phone-number-id-...`. Locally and in tests a mock messenger stands in.
+Two ways to switch it on. Locally and in tests a mock messenger stands in.
+
+- **AWS End User Messaging Social:** link a WhatsApp Business Account in its console, then deploy with `-c whatsappWabaId=waba-... -c whatsappPhoneNumberId=phone-number-id-...`.
+- **Meta Cloud API (works with Meta's test number):**
+  1. Deploy with `-c whatsappMetaPhoneNumberId=<Phone Number ID from Meta's API Setup page>`.
+  2. In Secrets Manager, open the secret named in the `WhatsAppSecretName` output and fill in `accessToken` (a permanent system-user token with `whatsapp_business_messaging`) and `appSecret` (Meta app, App settings > Basic). Never paste them anywhere else.
+  3. In the Meta app, WhatsApp > Configuration: callback URL = the `WhatsAppWebhookUrl` output, verify token = the secret's `verifyToken`. Subscribe to the `messages` field.
+  4. Add up to 5 tester phones on the API Setup page; the test number can only message those.
 
 ## Not built yet
 

@@ -2,6 +2,7 @@ import { DEFAULT_FOOD_LIMITS } from '../../lib/food.js';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import type { Deps, Messenger, Timers, Transcriber, Workflow } from '../../core/ports.js';
 import { BedrockListingModel, SocialMessenger, TranscribeTranscriber } from './whatsapp.js';
+import { CloudApiMessenger, cloudApiSecret } from './whatsappCloud.js';
 import { BedrockTriageModel, LogNotifier, RekognitionDetector, S3ImageStore, SfnWorkflow } from './services.js';
 import { AvpSupplyPolicy } from './avpPolicy.js';
 import { DynamoRepo } from './dynamoRepo.js';
@@ -65,7 +66,12 @@ export function awsDeps(): Promise<Deps> {
       policy: new AvpSupplyPolicy(env('POLICY_STORE_ID')),
       routes: new LocationRouteRanker(),
       timers: env('TIMER_GROUP') ? new SchedulerTimers(env('TIMER_GROUP'), env('TIMER_TARGET_ARN'), env('TIMER_ROLE_ARN')) : noTimers,
-      messenger: env('WA_PHONE_NUMBER_ID') ? new SocialMessenger(env('WA_PHONE_NUMBER_ID'), env('BUCKET')) : noMessenger,
+      // WhatsApp: direct Meta Cloud API (WA_SECRET_ARN) or AWS End User Messaging Social (WA_PHONE_NUMBER_ID).
+      messenger: env('WA_SECRET_ARN')
+        ? new CloudApiMessenger(env('META_PHONE_NUMBER_ID'), cloudApiSecret(env('WA_SECRET_ARN')), images, env('META_GRAPH_VERSION') || undefined)
+        : env('WA_PHONE_NUMBER_ID')
+          ? new SocialMessenger(env('WA_PHONE_NUMBER_ID'), env('BUCKET'))
+          : noMessenger,
       transcriber: env('KMS_KEY_ARN') ? new TranscribeTranscriber(env('BUCKET'), images, env('KMS_KEY_ARN')) : noTranscriber,
       listingModel: new BedrockListingModel(env('BEDROCK_MODEL_ID'), guardrail),
       clock: { now: () => Date.now() },

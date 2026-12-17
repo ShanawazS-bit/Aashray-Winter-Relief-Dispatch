@@ -15,8 +15,14 @@ new DispatchStack(app, 'WinterReliefDispatch', {
   foodMaxMinutes: Number(ctx('foodMaxMinutes') ?? 240),
   foodHotMinC: Number(ctx('foodHotMinC') ?? 60),
   foodColdMaxC: Number(ctx('foodColdMaxC') ?? 5),
-  // WhatsApp: pass both after linking the WABA, e.g. -c whatsappWabaId=waba-... -c whatsappPhoneNumberId=phone-number-id-...
-  whatsapp: ctx('whatsappWabaId') && ctx('whatsappPhoneNumberId') ? { wabaId: ctx('whatsappWabaId'), phoneNumberId: ctx('whatsappPhoneNumberId') } : undefined,
+  // WhatsApp, one of:
+  //   -c whatsappMetaPhoneNumberId=<Meta phone number ID>       direct Cloud API (Meta test number works)
+  //   -c whatsappWabaId=waba-... -c whatsappPhoneNumberId=phone-number-id-...   End User Messaging Social
+  whatsapp: ctx('whatsappMetaPhoneNumberId')
+    ? { mode: 'cloud-api', metaPhoneNumberId: String(ctx('whatsappMetaPhoneNumberId')) }
+    : ctx('whatsappWabaId') && ctx('whatsappPhoneNumberId')
+      ? { mode: 'social', wabaId: ctx('whatsappWabaId'), phoneNumberId: ctx('whatsappPhoneNumberId') }
+      : undefined,
   createGuardrail: ctx('createGuardrail') !== 'false' && ctx('createGuardrail') !== false,
   description: 'Winter Relief Dispatch (hackathon). All shelters, volunteers and supplies are fake seed data.',
 });

@@ -11,3 +11,4 @@ cdk-outputs.json
 web-dist.zip
 web/.env.production.local
 .claude/settings.local.json
+dynamodb-local-metadata.json

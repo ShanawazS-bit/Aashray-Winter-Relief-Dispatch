@@ -18,7 +18,7 @@ beforeAll(() => {
     foodHotMinC: 60,
     foodColdMaxC: 5,
     createGuardrail: true,
-    whatsapp: { wabaId: 'waba-0123456789abcdef0123456789abcdef', phoneNumberId: 'phone-number-id-0123456789abcdef0123456789abcdef' },
+    whatsapp: { mode: 'social', wabaId: 'waba-0123456789abcdef0123456789abcdef', phoneNumberId: 'phone-number-id-0123456789abcdef0123456789abcdef' },
   });
   t = Template.fromStack(stack);
 }, 60_000);
@@ -165,5 +165,41 @@ describe('infrastructure rules', () => {
       const doc = JSON.stringify(r);
       if (doc.includes('iam:PassRole')) expect(doc).toContain('scheduler.amazonaws.com');
     }
+  });
+});
+
+describe('WhatsApp through the Meta Cloud API', () => {
+  let c: Template;
+  beforeAll(() => {
+    const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
+    const stack = new DispatchStack(app, 'TestCloud', {
+      env: { region: 'ap-southeast-2', account: '111111111111' },
+      bedrockModelId: 'global.amazon.nova-2-lite-v1:0',
+      bedrockFoundationModel: 'amazon.nova-2-lite-v1:0',
+      webOrigins: ['http://localhost:5173'],
+      handoffCodeDigits: 6,
+      acceptWaitMinutes: 15,
+      foodMaxMinutes: 240,
+      foodHotMinC: 60,
+      foodColdMaxC: 5,
+      createGuardrail: false,
+      whatsapp: { mode: 'cloud-api', metaPhoneNumberId: '1620771004442749' },
+    });
+    c = Template.fromStack(stack);
+  }, 60_000);
+
+  it('keeps the token in Secrets Manager, exposes an unauthenticated webhook, and drops the End User Messaging wiring', () => {
+    c.hasResourceProperties('AWS::SecretsManager::Secret', { GenerateSecretString: Match.objectLike({ GenerateStringKey: 'verifyToken' }) });
+    const methods = Object.values(c.findResources('AWS::ApiGateway::Method')).filter((m) => JSON.stringify(m).includes('WhatsAppWebhook'));
+    expect(methods.map((m) => m.Properties.HttpMethod).sort()).toEqual(['GET', 'POST']);
+    expect(methods.every((m) => m.Properties.AuthorizationType === 'NONE')).toBe(true);
+    expect(Object.keys(c.findResources('Custom::AWS')).some((id) => id.startsWith('WhatsAppEventDestination'))).toBe(false);
+    const hook = JSON.stringify(Object.entries(c.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('WhatsAppWebhook'))![1]);
+    expect(hook).toContain('sns:Publish');
+    expect(hook).toContain('secretsmanager:GetSecretValue');
+    expect(hook).not.toMatch(/dynamodb|s3:|social-messaging/);
+    const wa = JSON.stringify(Object.entries(c.findResources('AWS::IAM::Policy')).find(([id]) => /^WhatsAppServiceRole/.test(id))![1]);
+    expect(wa).not.toContain('social-messaging');
+    expect(JSON.stringify(c.toJSON())).not.toContain('EAA'); // no Meta token ever lands in the template
   });
 });

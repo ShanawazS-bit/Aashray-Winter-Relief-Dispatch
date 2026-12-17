@@ -3,6 +3,7 @@
  * an AWS header plus `whatsAppWebhookEntry`, the Meta payload as a JSON string. Everything in it
  * is untrusted input from the public.
  */
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isValidLatLng } from './geo.js';
 
 export type Inbound =
@@ -41,6 +42,30 @@ export function parseWhatsAppEvent(snsMessage: string): Inbound[] {
     }
   }
   return out;
+}
+
+/**
+ * Direct Meta Cloud API webhook: `X-Hub-Signature-256: sha256=<hex HMAC of the raw body, app secret>`.
+ * Checked on the exact bytes received, before parsing, in constant time.
+ */
+export function verifyMetaSignature(rawBody: Uint8Array, header: string | undefined, appSecret: string): boolean {
+  if (!appSecret || !header?.startsWith('sha256=')) return false;
+  const got = Buffer.from(header.slice(7), 'hex');
+  const want = createHmac('sha256', appSecret).update(rawBody).digest();
+  return got.length === want.length && timingSafeEqual(got, want);
+}
+
+/**
+ * Re-wrap a verified Cloud API webhook body in the AWS End User Messaging Social event shape, so one
+ * consumer (`parseWhatsAppEvent`) serves both. Only changes for our own number are kept.
+ */
+export function cloudApiToEvents(body: unknown, phoneNumberId: string): string[] {
+  const b = body as { object?: string; entry?: { changes?: { value?: { metadata?: { phone_number_id?: string } } }[] }[] };
+  if (b?.object !== 'whatsapp_business_account') return [];
+  return (b.entry ?? [])
+    .map((e) => ({ ...e, changes: (e.changes ?? []).filter((c) => c.value?.metadata?.phone_number_id === phoneNumberId) }))
+    .filter((e) => e.changes.length > 0)
+    .map((e) => JSON.stringify({ whatsAppWebhookEntry: JSON.stringify(e) }));
 }
 
 /** A citizen asks about a child (or the Hindi word) by typing it: the report goes to safeguarding. */

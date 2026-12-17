@@ -18,7 +18,7 @@ Data	DynamoDB
 Rules	Verified Permissions (Cedar)
 Maps and routing	Amazon Location Service (rendered with MapLibre GL)
 Alerts	SNS
-WhatsApp front door	AWS End User Messaging Social (Meta WhatsApp Business account linked in the console)
+WhatsApp front door	AWS End User Messaging Social, or (decided 2026-12-17, for the demo on Meta's test number) Meta's Cloud API webhook on API Gateway + Lambda, token in Secrets Manager
 Config and secrets	SSM Parameter Store, Secrets Manager
 Monitoring and audit	CloudWatch (including RUM), X-Ray, CloudTrail
 Give each Lambda its own least-privilege IAM role.
@@ -68,6 +68,8 @@ Gotchas
 * S3 lifecycle expiry works in days, not hours, and deletion is not instant.
 * SNS SMS to India has sender registration rules, and sandbox accounts can text only verified numbers. Keep a mock notifier for development.
 * Amazon Connect cannot order Indian phone numbers. Use WhatsApp for voice intake.
+* Never paste a Meta access token into chat, code or CDK context. It goes only into the Secrets Manager secret, typed by a person.
+* Cloud API webhook: check X-Hub-Signature-256 on the raw body before parsing. Send the token only to Meta hosts.
 * WhatsApp free-form replies work only within 24 hours of the user's last message. A later update (Assigned, Resolved) needs a Meta-approved template.
 * Nova and other services may differ by region. Keep region and model ID in config.
 * Cedar: compute values such as hoursSinceCooked in code and pass them as context.

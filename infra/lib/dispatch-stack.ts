@@ -53,10 +53,12 @@ export interface DispatchStackProps extends StackProps {
   /** Optional coordinator email for P0 and P2 alerts (SNS email; never SMS). Confirm the subscription by email. */
   alertEmail?: string;
   /**
-   * WhatsApp front door (AWS End User Messaging Social). Link the WhatsApp Business Account in the
-   * console first (Meta's sign-up flow cannot be scripted), then put its ids here. Absent: nothing is created.
+   * WhatsApp front door. Absent: nothing is created.
+   * - social: AWS End User Messaging Social. Link the WABA in the console first, then pass its ids.
+   * - cloud-api: Meta's Cloud API directly (works with Meta's test number). CDK makes the secret and
+   *   the webhook; a person fills in the access token and app secret.
    */
-  whatsapp?: { wabaId: string; phoneNumberId: string };
+  whatsapp?: { mode: 'social'; wabaId: string; phoneNumberId: string } | { mode: 'cloud-api'; metaPhoneNumberId: string; graphVersion?: string };
 }
 
 export class DispatchStack extends Stack {
@@ -452,14 +454,25 @@ export class DispatchStack extends Stack {
     // ---------- WhatsApp front door: citizens report, donors list food by voice note ----------
     // Inbound messages: End User Messaging Social -> SNS (own key) -> one Lambda. Replies go back the same way.
     let whatsappFn: NodejsFunction | undefined;
+    let waWebhookFn: NodejsFunction | undefined;
     if (props.whatsapp) {
-      const { wabaId, phoneNumberId } = props.whatsapp;
+      const wa = props.whatsapp;
       const fromService = (service: string) =>
         new iam.ServicePrincipal(service, { conditions: { StringEquals: { 'aws:SourceAccount': this.account } } });
       const waKey = new kms.Key(this, 'WhatsAppKey', { enableKeyRotation: true, description: 'Inbound WhatsApp events', removalPolicy: RemovalPolicy.DESTROY });
-      waKey.grant(fromService('social-messaging.amazonaws.com'), 'kms:GenerateDataKey*', 'kms:Decrypt');
       const inbound = new sns.Topic(this, 'WhatsAppInbound', { displayName: 'WRD inbound WhatsApp', masterKey: waKey });
-      inbound.addToResourcePolicy(new iam.PolicyStatement({ actions: ['sns:Publish'], principals: [fromService('social-messaging.amazonaws.com')], resources: [inbound.topicArn] }));
+      // Cloud API mode: token and app secret are filled in by a person; the verify token is generated here.
+      const waSecret =
+        wa.mode === 'cloud-api'
+          ? new secrets.Secret(this, 'WhatsAppCloudApiSecret', {
+              description: 'Meta WhatsApp Cloud API: fill in accessToken (system user) and appSecret',
+              generateSecretString: { secretStringTemplate: JSON.stringify({ accessToken: '', appSecret: '' }), generateStringKey: 'verifyToken', excludePunctuation: true, passwordLength: 40 },
+            })
+          : undefined;
+      if (wa.mode === 'social') {
+        waKey.grant(fromService('social-messaging.amazonaws.com'), 'kms:GenerateDataKey*', 'kms:Decrypt');
+        inbound.addToResourcePolicy(new iam.PolicyStatement({ actions: ['sns:Publish'], principals: [fromService('social-messaging.amazonaws.com')], resources: [inbound.topicArn] }));
+      }
 
       whatsappFn = fn('WhatsApp', 'whatsapp.ts', 'handler', {
         timeout: Duration.seconds(90), // includes waiting for a ~15 s voice note to transcribe
@@ -468,7 +481,9 @@ export class DispatchStack extends Stack {
           BEDROCK_MODEL_ID: modelParam.stringValue,
           ...guardrailEnv,
           KMS_KEY_ARN: key.keyArn,
-          WA_PHONE_NUMBER_ID: phoneNumberId,
+          ...(wa.mode === 'social'
+            ? { WA_PHONE_NUMBER_ID: wa.phoneNumberId }
+            : { WA_SECRET_ARN: waSecret!.secretArn, META_PHONE_NUMBER_ID: wa.metaPhoneNumberId, META_GRAPH_VERSION: wa.graphVersion ?? 'v26.0' }),
           STATE_MACHINE_ARN: machine.stateMachineArn,
           P0_TOPIC_ARN: p0.topicArn,
           P2_TOPIC_ARN: p2.topicArn,
@@ -494,25 +509,35 @@ export class DispatchStack extends Stack {
           resources: [`arn:aws:transcribe:${this.region}:${this.account}:transcription-job/wa-*`],
         }),
       );
-      const phoneArn = `arn:aws:social-messaging:${this.region}:${this.account}:phone-number-id/${phoneNumberId.replace(/^phone-number-id-/, '')}`;
-      whatsappFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['social-messaging:SendWhatsAppMessage', 'social-messaging:GetWhatsAppMessageMedia'], resources: [phoneArn] }));
+      if (wa.mode === 'social') {
+        const phoneArn = `arn:aws:social-messaging:${this.region}:${this.account}:phone-number-id/${wa.phoneNumberId.replace(/^phone-number-id-/, '')}`;
+        whatsappFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['social-messaging:SendWhatsAppMessage', 'social-messaging:GetWhatsAppMessageMedia'], resources: [phoneArn] }));
 
-      // Point the linked WABA's events at the topic (one destination per WABA). Removed on delete.
-      const wabaArn = `arn:aws:social-messaging:${this.region}:${this.account}:waba/${wabaId.replace(/^waba-/, '')}`;
-      const destination = (arns: string[]) => ({
-        service: 'SocialMessaging',
-        action: 'putWhatsAppBusinessAccountEventDestinations',
-        parameters: { id: wabaId, eventDestinations: arns.map((eventDestinationArn) => ({ eventDestinationArn })) },
-        physicalResourceId: cr.PhysicalResourceId.of(`${wabaId}-events`),
-      });
-      new cr.AwsCustomResource(this, 'WhatsAppEventDestination', {
-        onCreate: destination([inbound.topicArn]),
-        onUpdate: destination([inbound.topicArn]),
-        onDelete: destination([]),
-        policy: cr.AwsCustomResourcePolicy.fromStatements([
-          new iam.PolicyStatement({ actions: ['social-messaging:PutWhatsAppBusinessAccountEventDestinations'], resources: [wabaArn] }),
-        ]),
-      });
+        // Point the linked WABA's events at the topic (one destination per WABA). Removed on delete.
+        const wabaArn = `arn:aws:social-messaging:${this.region}:${this.account}:waba/${wa.wabaId.replace(/^waba-/, '')}`;
+        const destination = (arns: string[]) => ({
+          service: 'SocialMessaging',
+          action: 'putWhatsAppBusinessAccountEventDestinations',
+          parameters: { id: wa.wabaId, eventDestinations: arns.map((eventDestinationArn) => ({ eventDestinationArn })) },
+          physicalResourceId: cr.PhysicalResourceId.of(`${wa.wabaId}-events`),
+        });
+        new cr.AwsCustomResource(this, 'WhatsAppEventDestination', {
+          onCreate: destination([inbound.topicArn]),
+          onUpdate: destination([inbound.topicArn]),
+          onDelete: destination([]),
+          policy: cr.AwsCustomResourcePolicy.fromStatements([
+            new iam.PolicyStatement({ actions: ['social-messaging:PutWhatsAppBusinessAccountEventDestinations'], resources: [wabaArn] }),
+          ]),
+        });
+      } else {
+        // Meta calls the webhook; it checks the signature and only publishes to the inbound topic.
+        waSecret!.grantRead(whatsappFn);
+        waWebhookFn = fn('WhatsAppWebhook', 'whatsappWebhook.ts', 'handler', {
+          environment: { WA_SECRET_ARN: waSecret!.secretArn, INBOUND_TOPIC_ARN: inbound.topicArn, META_PHONE_NUMBER_ID: wa.metaPhoneNumberId },
+        });
+        waSecret!.grantRead(waWebhookFn);
+        inbound.grantPublish(waWebhookFn);
+      }
     }
 
     // ---------- One-off timers (EventBridge Scheduler): dispatch wave 2, 20-minute no-movement ----------
@@ -600,6 +625,15 @@ export class DispatchStack extends Stack {
       const integ = new apigw.LambdaIntegration(f);
       r.addMethod('GET', integ, authed);
       r.addMethod('POST', integ, authed);
+    }
+    if (waWebhookFn) {
+      // Public by design (Meta calls it); every POST must carry Meta's signature, checked in code.
+      const hook = api.root.addResource('whatsapp').addResource('webhook');
+      const integ = new apigw.LambdaIntegration(waWebhookFn);
+      hook.addMethod('GET', integ);
+      hook.addMethod('POST', integ);
+      new CfnOutput(this, 'WhatsAppWebhookUrl', { value: `${api.url}whatsapp/webhook` });
+      new CfnOutput(this, 'WhatsAppSecretName', { value: (this.node.findChild('WhatsAppCloudApiSecret') as secrets.Secret).secretName });
     }
 
     // ---------- WAF on the public API: generous IP limits (CGNAT), managed rules ----------
