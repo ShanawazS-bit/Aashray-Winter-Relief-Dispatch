@@ -1,0 +1,107 @@
+import { App } from 'aws-cdk-lib';
+import { Match, Template } from 'aws-cdk-lib/assertions';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { DispatchStack } from '../lib/dispatch-stack.js';
+
+let t: Template;
+beforeAll(() => {
+  // Skip esbuild bundling: these tests check resources, not code.
+  const app = new App({ context: { 'aws:cdk:bundling-stacks': [] } });
+  const stack = new DispatchStack(app, 'Test', {
+    env: { region: 'ap-southeast-2', account: '111111111111' },
+    bedrockModelId: 'global.amazon.nova-2-lite-v1:0',
+    bedrockFoundationModel: 'amazon.nova-2-lite-v1:0',
+    webOrigins: ['http://localhost:5173'],
+    handoffCodeDigits: 6,
+    acceptWaitMinutes: 15,
+    createGuardrail: true,
+  });
+  t = Template.fromStack(stack);
+}, 60_000);
+
+describe('infrastructure rules', () => {
+  it('uses a Standard workflow (waitForTaskToken is not supported on Express)', () => {
+    t.hasResourceProperties('AWS::StepFunctions::StateMachine', { StateMachineType: 'STANDARD' });
+  });
+
+  it('has exactly four tables', () => {
+    t.resourceCountIs('AWS::DynamoDB::Table', 4);
+  });
+
+  it('has geo indexes so maps, matching and inboxes never scan a table', () => {
+    t.hasResourceProperties('AWS::DynamoDB::Table', {
+      GlobalSecondaryIndexes: Match.arrayWith([
+        Match.objectLike({
+          IndexName: 'byOpenZone',
+          KeySchema: [
+            { AttributeName: 'openZone', KeyType: 'HASH' },
+            { AttributeName: 'geohash7', KeyType: 'RANGE' },
+          ],
+        }),
+      ]),
+    });
+    t.hasResourceProperties('AWS::DynamoDB::Table', {
+      GlobalSecondaryIndexes: [
+        Match.objectLike({
+          IndexName: 'byZone',
+          KeySchema: [
+            { AttributeName: 'zone', KeyType: 'HASH' },
+            { AttributeName: 'itemId', KeyType: 'RANGE' },
+          ],
+        }),
+      ],
+    });
+  });
+
+  it('encrypts images with KMS, blocks public access and expires image prefixes after 1 day', () => {
+    t.hasResourceProperties('AWS::S3::Bucket', {
+      BucketEncryption: { ServerSideEncryptionConfiguration: [Match.objectLike({ ServerSideEncryptionByDefault: { SSEAlgorithm: 'aws:kms', KMSMasterKeyID: Match.anyValue() } })] },
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true },
+      LifecycleConfiguration: {
+        Rules: Match.arrayWith([Match.objectLike({ Prefix: 'raw/', ExpirationInDays: 1, Status: 'Enabled' })]),
+      },
+    });
+  });
+
+  it('protects the API with WAF', () => {
+    t.resourceCountIs('AWS::WAFv2::WebACLAssociation', 1);
+    t.hasResourceProperties('AWS::WAFv2::WebACL', { Scope: 'REGIONAL' });
+  });
+
+  it('gives every application Lambda its own role', () => {
+    const fns = Object.values(t.findResources('AWS::Lambda::Function')).filter((f) => f.Properties.Handler !== 'index.handler' || f.Properties.Runtime?.startsWith('nodejs22'));
+    const roles = fns.map((f) => JSON.stringify(f.Properties.Role));
+    expect(new Set(roles).size).toBe(roles.length);
+  });
+
+  it('only the blur function can read raw images', () => {
+    const readers = Object.entries(t.findResources('AWS::IAM::Policy'))
+      .filter(([, p]) =>
+        (p.Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: unknown }[]).some(
+          (s) => [s.Action].flat().some((a) => a === 's3:GetObject' || a === 's3:*') && JSON.stringify(s.Resource).includes('raw/'),
+        ),
+      )
+      .map(([id]) => id);
+    expect(readers).toHaveLength(1);
+    expect(readers[0]).toMatch(/^BlurStep/);
+  });
+
+  it('never logs workflow execution data (task tokens)', () => {
+    t.hasResourceProperties('AWS::StepFunctions::StateMachine', { LoggingConfiguration: Match.objectLike({ IncludeExecutionData: false }) });
+  });
+
+  it('keeps model ID in SSM config', () => {
+    t.hasResourceProperties('AWS::SSM::Parameter', { Name: '/wrd/bedrock/model-id', Value: 'global.amazon.nova-2-lite-v1:0' });
+
+    // Triage may call the model only through the configured inference profile.
+    const policies = JSON.stringify(t.findResources('AWS::IAM::Policy'));
+    expect(policies).toContain('inference-profile/global.amazon.nova-2-lite-v1:0');
+    expect(policies).toContain('arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0');
+    expect(policies.match(/bedrock:InferenceProfileArn/g)?.length).toBe(2);
+
+    // Self sign-ups join the volunteer group through a post-confirmation trigger, which may only add to groups.
+    t.hasResourceProperties('AWS::Cognito::UserPool', { LambdaConfig: { PostConfirmation: Match.anyValue() } });
+    expect(policies).toContain('cognito-idp:AdminAddUserToGroup');
+    expect(policies).not.toMatch(/cognito-idp:\*/);
+  });
+});

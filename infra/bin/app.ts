@@ -1,0 +1,16 @@
+import { App } from 'aws-cdk-lib';
+import { DispatchStack } from '../lib/dispatch-stack.js';
+
+const app = new App();
+const ctx = (k: string) => app.node.tryGetContext(k);
+
+new DispatchStack(app, 'WinterReliefDispatch', {
+  env: { region: ctx('region') ?? 'ap-southeast-2', account: process.env.CDK_DEFAULT_ACCOUNT },
+  bedrockModelId: ctx('bedrockModelId'),
+  bedrockFoundationModel: ctx('bedrockFoundationModel'),
+  webOrigins: ctx('webOrigins') ?? [],
+  handoffCodeDigits: Number(ctx('handoffCodeDigits') ?? 6),
+  acceptWaitMinutes: Number(ctx('acceptWaitMinutes') ?? 15),
+  createGuardrail: ctx('createGuardrail') !== 'false' && ctx('createGuardrail') !== false,
+  description: 'Winter Relief Dispatch (hackathon). All shelters, volunteers and supplies are fake seed data.',
+});
