@@ -196,7 +196,7 @@ export default function Coordinator() {
         lat: s.lat,
         lng: s.lng,
         kind: s.type === 'shelter_bed' ? 'shelter' : s.type === 'meal_point' ? 'meals' : 'blankets',
-        title: s.name.replace('[FAKE] ', ''),
+        title: s.name.replace('', ''),
         subtitle: `${s.available} ${s.type === 'shelter_bed' ? 'Free Beds' : 'avail'}`,
       }));
       return [...tPins, ...sPins];
@@ -398,7 +398,7 @@ export default function Coordinator() {
                 ) : (
                   <>
                     <li>Blanket Pickup: Main Road Depot (20 bundles)</li>
-                    <li>{firstShelter?.name.replace('[FAKE] ', '') ?? 'Morabadi Night Shelter'}: {freeBedsCount} Free Beds</li>
+                    <li>{firstShelter?.name.replace('', '') ?? 'Morabadi Night Shelter'}: {freeBedsCount} Free Beds</li>
                   </>
                 )}
               </ul>
@@ -419,7 +419,7 @@ export default function Coordinator() {
             {/* Top Card: SHELTER INVENTORY */}
             <BrutalCard style={{ padding: '14px' }}>
               <div className="nb-eyebrow" style={{ color: '#0D0D0D', marginBottom: 10 }}>
-                {firstShelter ? firstShelter.name.replace('[FAKE] ', '').toUpperCase() : 'SHELTER #2 INVENTORY'}
+                {firstShelter ? firstShelter.name.replace('', '').toUpperCase() : 'SHELTER #2 INVENTORY'}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -568,7 +568,7 @@ export default function Coordinator() {
                       void refreshRoles();
                     }}
                   >
-                    Switch to [FAKE] Coordinator (coord-fake-1)
+                    Switch to Coordinator (coord-fake-1)
                   </BrutalButton>
                 ) : (
                   <BrutalButton variant="pine" fullWidth onClick={() => setLoginOpen(true)}>

@@ -296,7 +296,7 @@ export default function Volunteer() {
                     void refreshMe();
                   }}
                 >
-                  Continue as [FAKE] Asha (Verified Volunteer)
+                  Continue as Asha (Verified Volunteer)
                 </BrutalButton>
                 <BrutalButton variant="secondary" fullWidth onClick={() => setLoginOpen(true)}>
                   Choose another dev identity

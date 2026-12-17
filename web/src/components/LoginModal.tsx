@@ -13,16 +13,16 @@ const HOME: Record<Role, string> = {
 };
 
 export const DEV_USERS: (DevIdentity & { label: string })[] = [
-  { label: '[FAKE] Asha (verified volunteer)', user: 'vol-fake-asha', role: 'volunteer' },
-  { label: '[FAKE] Ravi (verified volunteer)', user: 'vol-fake-ravi', role: 'volunteer' },
-  { label: '[FAKE] NGO Partner Van (verified vehicle)', user: 'vol-fake-van', role: 'volunteer' },
-  { label: '[FAKE] New signup (not approved)', user: 'vol-fake-new', role: 'volunteer' },
-  { label: '[FAKE] Coordinator', user: 'coord-fake-1', role: 'coordinator' },
-  { label: '[FAKE] Caretaker, Morabadi Shelter', user: 'care-fake-1', role: 'caretaker', shelter: 'shelter-fake-01' },
-  { label: '[FAKE] Caretaker, Namkum Rain Basera', user: 'care-fake-2', role: 'caretaker', shelter: 'shelter-fake-02' },
-  { label: '[FAKE] Caretaker, Lalpur Shelter', user: 'care-fake-3', role: 'caretaker', shelter: 'shelter-fake-03' },
-  { label: '[FAKE] Caretaker, Namkum hunger spot', user: 'care-fake-4', role: 'caretaker', shelter: 'hunger-fake-01' },
-  { label: '[FAKE] Caterer (food donor)', user: 'donor-fake-1', role: 'donor' },
+  { label: 'Asha (verified volunteer)', user: 'vol-fake-asha', role: 'volunteer' },
+  { label: 'Ravi (verified volunteer)', user: 'vol-fake-ravi', role: 'volunteer' },
+  { label: 'NGO Partner Van (verified vehicle)', user: 'vol-fake-van', role: 'volunteer' },
+  { label: 'New signup (not approved)', user: 'vol-fake-new', role: 'volunteer' },
+  { label: 'Coordinator', user: 'coord-fake-1', role: 'coordinator' },
+  { label: 'Caretaker, Morabadi Shelter', user: 'care-fake-1', role: 'caretaker', shelter: 'shelter-fake-01' },
+  { label: 'Caretaker, Namkum Rain Basera', user: 'care-fake-2', role: 'caretaker', shelter: 'shelter-fake-02' },
+  { label: 'Caretaker, Lalpur Shelter', user: 'care-fake-3', role: 'caretaker', shelter: 'shelter-fake-03' },
+  { label: 'Caretaker, Namkum hunger spot', user: 'care-fake-4', role: 'caretaker', shelter: 'hunger-fake-01' },
+  { label: 'Caterer (food donor)', user: 'donor-fake-1', role: 'donor' },
 ];
 
 export function VolunteerLoginModal({ open, onClose, preferredRole }: { open: boolean; onClose: () => void; preferredRole?: Role }) {

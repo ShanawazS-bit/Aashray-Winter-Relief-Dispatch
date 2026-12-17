@@ -13,11 +13,11 @@ import {
 import { useI18n } from '../lib/i18n';
 
 const DEMO_SHELTERS = [
-  { name: '[FAKE] Morabadi Night Shelter', area: 'Ranchi North', beds: 6, bulkMeals: true },
-  { name: '[FAKE] Namkum Rain Basera', area: 'Ranchi South-East', beds: 4, bulkMeals: true },
-  { name: '[FAKE] Lalpur Winter Shelter', area: 'Ranchi Central', beds: 2, bulkMeals: false },
-  { name: '[FAKE] Main Road Blanket Depot', area: 'Ranchi Central', beds: 20, bulkMeals: false, type: 'Blankets' },
-  { name: '[FAKE] Sakchi Night Shelter', area: 'Jamshedpur', beds: 5, bulkMeals: false },
+  { name: 'Morabadi Night Shelter', area: 'Ranchi North', beds: 6, bulkMeals: true },
+  { name: 'Namkum Rain Basera', area: 'Ranchi South-East', beds: 4, bulkMeals: true },
+  { name: 'Lalpur Winter Shelter', area: 'Ranchi Central', beds: 2, bulkMeals: false },
+  { name: 'Main Road Blanket Depot', area: 'Ranchi Central', beds: 20, bulkMeals: false, type: 'Blankets' },
+  { name: 'Sakchi Night Shelter', area: 'Jamshedpur', beds: 5, bulkMeals: false },
 ];
 
 export default function CitizenMap() {

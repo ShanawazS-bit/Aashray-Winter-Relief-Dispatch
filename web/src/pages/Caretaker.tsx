@@ -98,7 +98,7 @@ export default function Caretaker() {
                     void refreshRole();
                   }}
                 >
-                  Continue as [FAKE] Caretaker (Morabadi Shelter)
+                  Continue as Caretaker (Morabadi Shelter)
                 </BrutalButton>
                 <BrutalButton variant="secondary" fullWidth onClick={() => setLoginOpen(true)}>
                   Choose another dev identity
