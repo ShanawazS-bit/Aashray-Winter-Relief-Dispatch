@@ -160,6 +160,18 @@ export class MemoryRepo implements Repo {
       .map(clone);
   }
 
+  async getSupply(itemId: string) {
+    const i = this.supply.get(itemId);
+    return i && clone(i);
+  }
+
+  async setSupplyStock(itemId: string, available: number, active: boolean, nowMs: number) {
+    const i = this.supply.get(itemId);
+    if (!i) return false;
+    Object.assign(i, { available, active, lastConfirmed: nowMs });
+    return true;
+  }
+
   async holdSupply(itemId: string, ticketId: string, quantity: number, expiresAt: number) {
     const item = this.supply.get(itemId);
     if (!item || this.holds.has(ticketId) || item.available < quantity) return false;

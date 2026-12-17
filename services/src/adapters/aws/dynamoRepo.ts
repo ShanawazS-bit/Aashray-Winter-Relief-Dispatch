@@ -15,7 +15,7 @@ import {
 import { ZONE_PRECISION } from '../../lib/geo.js';
 import { log } from '../../lib/log.js';
 import type { VehicleType } from '../../lib/food.js';
-import { planAcrossShards, shardKey, type ShardTake } from '../../lib/shards.js';
+import { planAcrossShards, shardKey, splitIntoShards, type ShardTake } from '../../lib/shards.js';
 import type { SupplyItem } from '../../lib/match.js';
 import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
 import type { ChatSession, CreateResult, ReportRecord, Repo, Ticket, TicketEvent, TransitionArgs, Volunteer } from '../../core/ports.js';
@@ -443,6 +443,41 @@ export class DynamoRepo implements Repo {
         }),
     );
     return now === undefined ? items : items.filter((i) => i.available > 0);
+  }
+
+  async getSupply(itemId: string) {
+    const r = await this.doc.send(new GetCommand({ TableName: this.t.supply, Key: { pk: itemId }, ConsistentRead: true }));
+    const i = strip<SupplyItem>(r.Item);
+    if (!i?.type) return undefined; // hold and shard rows are not supply items
+    if (i.shards) i.available = (await this.shardCounts(i.itemId, i.shards)).reduce((a, b) => a + b, 0);
+    return i;
+  }
+
+  async setSupplyStock(itemId: string, available: number, active: boolean, nowMs: number) {
+    const cfg = await this.doc.send(new GetCommand({ TableName: this.t.supply, Key: { pk: itemId }, ProjectionExpression: 'shards' }));
+    const n = cfg.Item?.shards as number | undefined; // configuration, not stock (see holdSupply)
+    const parent: TxItem = {
+      Update: {
+        TableName: this.t.supply,
+        Key: { pk: itemId },
+        UpdateExpression: n ? 'SET lastConfirmed = :now, active = :a' : 'SET available = :n, lastConfirmed = :now, active = :a',
+        ConditionExpression: 'attribute_exists(#type)', // a real supply item, never a hold or shard row
+        ExpressionAttributeNames: { '#type': 'type' },
+        ExpressionAttributeValues: { ':now': nowMs, ':a': active, ...(n ? {} : { ':n': available }) },
+      },
+    };
+    const shards: TxItem[] = n
+      ? splitIntoShards(available, n).map((q, k) => ({
+          Update: { TableName: this.t.supply, Key: { pk: shardKey(itemId, k) }, UpdateExpression: 'SET available = :q', ExpressionAttributeValues: { ':q': q } },
+        }))
+      : [];
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: [parent, ...shards] }));
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
   }
 
   private async shardCounts(itemId: string, n: number): Promise<number[]> {

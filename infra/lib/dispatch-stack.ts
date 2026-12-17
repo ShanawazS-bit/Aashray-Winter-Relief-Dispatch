@@ -321,6 +321,7 @@ export class DispatchStack extends Stack {
     tickets.grantReadWriteData(publicFn);
     events.grantWriteData(publicFn);
     tickets.grantReadWriteData(caretakerFn);
+    supply.grantReadWriteData(caretakerFn); // its own place's stock counts (checked in code)
     events.grantReadData(coordinatorFn);
     for (const f of [volunteerFn, caretakerFn, coordinatorFn, donorFn]) pepper.grantRead(f);
     // Donors: create their food runs, read their own listings (byDonor), register themselves.

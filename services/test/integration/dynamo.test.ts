@@ -368,6 +368,22 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     expect((await repo.getVolunteer('vol-fake-asha'))!.activeTicketId).toBeUndefined();
     expect((await repo.listEvents(reportId)).map((e) => e.toState)).toEqual(expect.arrayContaining(['received', 'assigned', 'declined']));
   }, 60_000);
+
+  it('stock counts: set free beds across shards in one transaction; never on a hold row or a missing item', async () => {
+    const BIG = 'shelter-fake-big';
+    expect(await repo.setSupplyStock(BIG, 23, true, ist(15))).toBe(true);
+    expect(await repo.getSupply(BIG)).toMatchObject({ available: 23, active: true, lastConfirmed: ist(15) });
+    expect(await repo.setSupplyStock('shelter-fake-03', 5, false, ist(15))).toBe(true);
+    expect(await repo.getSupply('shelter-fake-03')).toMatchObject({ available: 5, active: false });
+    expect(await repo.holdSupply('shelter-fake-02', 'stock-hold', 1, 9e15)).toBe(true);
+    expect(await repo.setSupplyStock('HOLD#stock-hold', 4, true, ist(15))).toBe(false); // not a supply item
+    expect(await repo.getSupply('HOLD#stock-hold')).toBeUndefined();
+    expect(await repo.setSupplyStock('no-such-item', 4, true, ist(15))).toBe(false);
+    // Put the seed back for any later test.
+    await repo.releaseHold('stock-hold');
+    expect(await repo.setSupplyStock(BIG, 60, true, ist(14))).toBe(true);
+    expect(await repo.setSupplyStock('shelter-fake-03', 2, true, ist(14))).toBe(true);
+  });
 });
 
 describe.runIf(!available)('DynamoDB Local not running', () => {

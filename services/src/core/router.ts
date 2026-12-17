@@ -4,6 +4,7 @@ import { HttpError } from './errors.js';
 import type { Deps } from './ports.js';
 import { getStatus, requestUpload, submitReport } from './report.js';
 import * as F from './food.js';
+import * as S from './supply.js';
 import * as V from './volunteer.js';
 
 export interface ApiRequest {
@@ -70,6 +71,8 @@ export const ROUTES: Route[] = [
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/close$`), handler: (d, r, [id]) => V.closeByVolunteer(d, r.principal, id!, r.body) },
 
   { group: 'caretaker', method: 'GET', pattern: /^\/caretaker\/incoming$/, handler: (d, r) => V.caretakerIncoming(d, r.principal) },
+  { group: 'caretaker', method: 'GET', pattern: /^\/caretaker\/stock$/, handler: (d, r) => S.caretakerStock(d, r.principal) },
+  { group: 'caretaker', method: 'POST', pattern: /^\/caretaker\/stock$/, handler: (d, r) => S.caretakerSetStock(d, r.principal, r.body) },
   { group: 'caretaker', method: 'POST', pattern: new RegExp(`^/caretaker/tickets/${ID}/code$`), handler: (d, r, [id]) => V.caretakerIssueCode(d, r.principal, id!) },
 
   { group: 'coordinator', method: 'GET', pattern: /^\/coordinator\/tickets$/, handler: (d, r) => C.coordinatorList(d, r.principal, r.query?.bbox) },
@@ -80,6 +83,7 @@ export const ROUTES: Route[] = [
   { group: 'coordinator', method: 'GET', pattern: /^\/coordinator\/volunteers$/, handler: (d, r) => C.coordinatorVolunteers(d, r.principal) },
   { group: 'coordinator', method: 'POST', pattern: new RegExp(`^/coordinator/volunteers/${VOL_ID}/approve$`), handler: (d, r, [id]) => C.coordinatorApprove(d, r.principal, id!, r.body) },
   { group: 'coordinator', method: 'GET', pattern: /^\/coordinator\/supply$/, handler: (d, r) => C.coordinatorSupply(d, r.principal, r.query?.bbox) },
+  { group: 'coordinator', method: 'POST', pattern: new RegExp(`^/coordinator/supply/${VOL_ID}/stock$`), handler: (d, r, [id]) => S.coordinatorSetStock(d, r.principal, id!, r.body) },
 ];
 
 export async function route(deps: Deps, req: ApiRequest, groups?: RouteGroup[]): Promise<ApiResponse> {

@@ -203,6 +203,13 @@ export interface Repo {
 
   /** Supply items in these geohash-4 zones. With `dispatchableAt`, only active, in-stock, still-safe items. */
   listSupplyInZones(zones: string[], opts?: { dispatchableAt?: number }): Promise<SupplyItem[]>;
+  /** One supply item (sharded stock summed), or undefined. */
+  getSupply(itemId: string): Promise<SupplyItem | undefined>;
+  /**
+   * A caretaker's or coordinator's count: set free stock (spread over shards in one transaction) and
+   * mark it confirmed now. Runs already holding stock keep their hold. False if the item does not exist.
+   */
+  setSupplyStock(itemId: string, available: number, active: boolean, nowMs: number): Promise<boolean>;
   /** Decrement available by quantity (condition available >= quantity) and create the hold record. Idempotent per ticket. */
   holdSupply(itemId: string, ticketId: string, quantity: number, expiresAt: number): Promise<boolean>;
   /** Return held quantity to stock. Idempotent: no-op if there is no hold. */
