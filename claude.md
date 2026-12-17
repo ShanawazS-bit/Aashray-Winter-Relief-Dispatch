@@ -77,5 +77,8 @@ PWA
 * Citizens never log in or install. Volunteers and coordinators use Cognito.
 * Offline reports queue in IndexedDB and retry on the online event and on app focus. Do not depend on Background Sync (unreliable on iOS).
 * Never cache authenticated API responses in the service worker.
+Coding style
+Follow the Ponytail rules in AGENTS.md (smallest complete change, reuse before writing, never cut validation, error handling, security or accessibility). Where they and this file differ, this file wins.
+@AGENTS.md
 When you get something wrong
 Add one short rule under Gotchas so it does not happen again. Delete rules that no longer prevent mistakes.
