@@ -1,0 +1,18 @@
+{
+  "app": "npx tsx bin/app.ts",
+  "context": {
+    "region": "ap-southeast-2",
+    "bedrockModelId": "global.amazon.nova-2-lite-v1:0",
+    "bedrockFoundationModel": "amazon.nova-2-lite-v1:0",
+    "webOrigins": [
+      "http://localhost:5173"
+    ],
+    "notifier": "mock",
+    "handoffCodeDigits": 6,
+    "acceptWaitMinutes": 15,
+    "createGuardrail": true,
+    "foodMaxMinutes": 240,
+    "foodHotMinC": 60,
+    "foodColdMaxC": 5
+  }
+}

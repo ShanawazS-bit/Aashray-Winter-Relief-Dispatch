@@ -1,0 +1,101 @@
+{
+  "Dispatch": {
+    "entityTypes": {
+      "Ticket": {
+        "shape": {
+          "type": "Record",
+          "attributes": {
+            "headcount": {
+              "type": "Long",
+              "required": true
+            },
+            "safeguarding": {
+              "type": "Boolean",
+              "required": true
+            },
+            "nightRun": {
+              "type": "Boolean",
+              "required": true
+            },
+            "runType": {
+              "type": "String",
+              "required": true
+            },
+            "packaging": {
+              "type": "String",
+              "required": true
+            }
+          }
+        }
+      },
+      "Supply": {
+        "shape": {
+          "type": "Record",
+          "attributes": {
+            "kind": {
+              "type": "String",
+              "required": true
+            },
+            "available": {
+              "type": "Long",
+              "required": true
+            },
+            "active": {
+              "type": "Boolean",
+              "required": true
+            },
+            "fakeSeed": {
+              "type": "Boolean",
+              "required": true
+            },
+            "servesBulk": {
+              "type": "Boolean",
+              "required": true
+            }
+          }
+        }
+      }
+    },
+    "actions": {
+      "allocate": {
+        "appliesTo": {
+          "principalTypes": [
+            "Ticket"
+          ],
+          "resourceTypes": [
+            "Supply"
+          ],
+          "context": {
+            "type": "Record",
+            "attributes": {
+              "distanceMeters": {
+                "type": "Long",
+                "required": true
+              },
+              "quantityNeeded": {
+                "type": "Long",
+                "required": true
+              },
+              "secondsUntilUnsafe": {
+                "type": "Long",
+                "required": true
+              },
+              "hoursSinceConfirmed": {
+                "type": "Long",
+                "required": true
+              },
+              "minutesSinceCooked": {
+                "type": "Long",
+                "required": true
+              },
+              "maxFoodMinutes": {
+                "type": "Long",
+                "required": true
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

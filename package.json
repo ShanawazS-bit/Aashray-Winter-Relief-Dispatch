@@ -1,0 +1,30 @@
+{
+  "name": "winter-relief-dispatch",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "services",
+    "infra",
+    "web"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "lint": "eslint .",
+    "build": "npm run build --workspaces --if-present",
+    "synth": "npm run synth -w @wrd/infra",
+    "test:coverage": "vitest run --coverage --coverage.include=services/src/** --coverage.include=web/src/lib/** --coverage.exclude=services/src/local/**",
+    "ddb:local": "node scripts/ddb-local.mjs",
+    "test:integration": "vitest run services/test/integration"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.17.0",
+    "@types/node": "^22.10.0",
+    "@vitest/coverage-v8": "^2.1.9",
+    "eslint": "^9.17.0",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0",
+    "vitest": "^2.1.8"
+  }
+}

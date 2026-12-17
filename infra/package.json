@@ -1,0 +1,21 @@
+{
+  "name": "@wrd/infra",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "cdk": "cdk",
+    "synth": "cdk synth --quiet",
+    "diff": "cdk diff"
+  },
+  "dependencies": {
+    "aws-cdk-lib": "^2.173.0",
+    "constructs": "^10.4.2",
+    "@aws-sdk/util-dynamodb": "^3.716.0"
+  },
+  "devDependencies": {
+    "aws-cdk": "^2.173.0",
+    "esbuild": "^0.24.0",
+    "tsx": "^4.19.2"
+  }
+}
