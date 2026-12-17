@@ -5,6 +5,48 @@ Stack `WinterReliefDispatch`, Sydney (ap-southeast-2), with WhatsApp in Meta Clo
 - Web app: https://main.dppsyjf4soul3.amplifyapp.com
 - API: https://5qh1cmf8xa.execute-api.ap-southeast-2.amazonaws.com/v1/
 
+## Acceptance against claude.md, and how far we went off the loop (2026-12-17)
+
+### Every non-negotiable rule, and where it is proven
+
+| Rule (claude.md) | Proven by | Status |
+|---|---|---|
+| 112 before anything is submitted; WhatsApp's first reply leads with 112 | ST-01, AT-22 (real phone) | Accepted |
+| Blur before anything reads an image; blur failure goes to a coordinator | SEC-03, ST-04 | Accepted |
+| Raw image deleted; 1-day lifecycle backstop | SEC-03 (raw gone after blur), bucket config | Accepted |
+| Never log images, coordinates, phone numbers or task tokens | Log scans after every live run | Accepted |
+| Exact location only to the assigned team and coordinators, enforced in the API | ST-06, SEC-05 (no lat/lng to a pending volunteer) | Accepted |
+| Children or trafficking go to a coordinator with helplines, never to dispatch | AT-08, D4 regression | Accepted |
+| "Declined help" is a valid final state | AT-09 | Accepted |
+| All shelters, volunteers and supplies are fake and labelled | AT-10 ([FAKE] Jamshedpur supply) | Accepted |
+| Volunteers need coordinator approval before seeing any ticket | ST-03, SEC-05 (including revoke) | Accepted |
+| Shelter transfer closes only with photo AND caretaker code | ST-05 | Accepted |
+| Reporters see only Received, Assigned, Resolved | ST-04, AT-09, AT-22 | Accepted |
+| A GET never changes state | ST-06 | Accepted |
+| Workflow starts on submit, not on the S3 event | ST-04 | Accepted |
+| LLM only extracts; code decides | AT-11 (triage has no model at all now) | Accepted |
+| WhatsApp numbers stored only as a keyed hash | AT-22 (chat holds only `senderHash`), unit tests | Accepted |
+| Night: no solo dispatch (two volunteers or a verified partner vehicle) | Unit tests; ST-05 runs it live only between 10 PM and 6 AM IST | Unit-proven, not seen live |
+| Unclaimed reports decay at 15 minutes, go stale at 30 | Unit tests | Unit-proven, not seen live |
+| Supply holds expire and release | Unit tests; hold sweeper runs live every 5 minutes | Unit-proven, not seen live |
+| Food: packed or bulk, cooked time, temperature, tray photo before dispatch | Unit tests | Unit-proven, not seen live (no live donor run yet) |
+
+15 of 19 rules are accepted on the live stack; the other 4 are covered by unit tests only. Two of those (night rule and decay) only need a live run at the right time; the food rule needs one live donor run.
+
+### Scope drift
+
+claude.md says: one loop only (report, triage, dedupe, match, dispatch, verify), cut food rescue first if time is short. Source-of-Truth.md put food rescue and voice notes in Tier 3, "describe in the pitch, do not build".
+
+| Off the loop | Who asked | Size (non-blank lines in files named for it; a lower bound, since some of it lives in shared files) |
+|---|---|---|
+| WhatsApp front door (Meta Cloud API) | Team, decided 2026-12-17 | 554 (7%) |
+| Food rescue (Tier 3) | Team | 389 (5%) |
+| Hindi switch (from v3) | Team | 112 (1%) |
+| Voice notes for donors (Tier 3) | Team | 97 (1%) |
+| **Core loop and infrastructure** | Spec | **6811 (86%)** |
+
+About 14% of the code, and 8 of 20 commits, went to work outside the one loop. All of it was asked for, and none of it bypasses the loop: WhatsApp and food runs feed the same `submitReport` and the same Step Functions workflow, so they inherit blur, dedupe, Cedar matching, the night rule and verified close. The cost was test time: 2 of the 5 defects found live (D2, D5) were in the WhatsApp path.
+
 ## Security tests (2026-12-17, after the D5 deploy)
 
 Full live suite: **20/20 passed** (14 system and acceptance + 6 security). Local: 381 passed with DynamoDB Local; typecheck, lint, build and `cdk synth` pass. Log scan of the last hour: no coordinates, phone numbers, signatures, tokens or attack strings.
