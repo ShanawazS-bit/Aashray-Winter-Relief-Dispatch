@@ -219,8 +219,7 @@ export async function matchStep(deps: Deps, ticketId: string): Promise<StepResul
   const food = t.food && {
     packaging: t.food.packaging,
     portions: t.food.portions,
-    cookedAt: t.food.cookedAt,
-    maxMinutesSinceCooked: deps.config.food.maxMinutesSinceCooked,
+    safeUntil: t.food.safeUntil,
   };
   // Only the 3x3 block of zones around the ticket (>= 19.5 km each way, more than MAX_MATCH_KM),
   // and only stock the index says is dispatchable. rankSupply re-checks eligibility in code.

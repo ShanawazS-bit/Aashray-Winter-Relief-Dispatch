@@ -1,4 +1,4 @@
-import type { FoodDetails, FoodLimits, VehicleType } from '../lib/food.js';
+import type { FoodDetails, VehicleType } from '../lib/food.js';
 import type { Confidence } from '../lib/freshness.js';
 import type { StoredCode } from '../lib/handoffCode.js';
 import type { SupplyItem, SupplyType } from '../lib/match.js';
@@ -133,7 +133,6 @@ export interface ChatSession {
   childConcern?: boolean;
   /** Donors: what the voice note said, and the saved pickup point it matched. */
   voice?: VoiceDraft & { pickupName?: string; pickupLat?: number; pickupLng?: number };
-  temperatureC?: number;
   lastTicketId?: string;
   updatedAt: number;
 }
@@ -308,7 +307,8 @@ export interface Notifier {
 /** One-off timers (EventBridge Scheduler on AWS). At-least-once: handlers must be idempotent. */
 export type TimerPayload =
   | { kind: 'wave'; ticketId: string; wave: number }
-  | { kind: 'no_movement'; ticketId: string; version: number };
+  | { kind: 'no_movement'; ticketId: string; version: number }
+  | { kind: 'booking_expiry'; ticketId: string };
 
 export interface Timers {
   /** Idempotent: setting a name that exists already is not an error. */
@@ -343,7 +343,5 @@ export interface Deps {
     acceptWaitMs: number;
     /** The web app's origin, for links in WhatsApp replies. Empty: no link. */
     webUrl: string;
-    /** PLACEHOLDER food safety limits (config, not code): confirm with official guidance. */
-    food: FoodLimits;
   };
 }

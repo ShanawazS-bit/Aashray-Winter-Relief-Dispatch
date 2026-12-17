@@ -6,7 +6,7 @@
  * Cedar never sees coordinators, people or locations: only counts, flags and values computed
  * here (distance, time left), as claude.md asks.
  */
-import { minutesSinceCooked, type Packaging } from './food.js';
+import type { Packaging } from './food.js';
 import type { SupplyItem } from './match.js';
 
 export const NAMESPACE = 'Dispatch';
@@ -24,8 +24,8 @@ export interface PolicyTicket {
   headcount: number;
   safeguarding: boolean;
   nightRun: boolean;
-  /** Food run only. The time limit comes from config and goes to Cedar as context. */
-  food?: { packaging: Packaging; cookedAt: number; maxMinutesSinceCooked: number };
+  /** Food run only. The pickup window is checked in code before Cedar is asked. */
+  food?: { packaging: Packaging };
 }
 
 export interface PolicyCandidate {
@@ -86,9 +86,6 @@ export function allocateRequest(t: PolicyTicket, c: PolicyCandidate, nowMs: numb
       // Whole seconds, rounded up, so "any time left" means the same here as in the code rules.
       secondsUntilUnsafe: c.item.safeUntil === undefined ? NEVER_UNSAFE_SECONDS : Math.ceil((c.item.safeUntil - nowMs) / 1000),
       hoursSinceConfirmed: Math.max(0, Math.floor((nowMs - c.item.lastConfirmed) / 3_600_000)),
-      // Computed in code (claude.md): Cedar compares, never does date arithmetic. Reports pass 0.
-      minutesSinceCooked: t.food ? minutesSinceCooked(t.food.cookedAt, nowMs) : 0,
-      maxFoodMinutes: t.food?.maxMinutesSinceCooked ?? NEVER_UNSAFE_SECONDS,
     },
   };
 }

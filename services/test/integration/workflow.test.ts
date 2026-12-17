@@ -46,9 +46,6 @@ beforeAll(async () => {
     webOrigins: ['http://localhost:5173'],
     handoffCodeDigits: 6,
     acceptWaitMinutes: ACCEPT_MINUTES,
-    foodMaxMinutes: 240,
-    foodHotMinC: 60,
-    foodColdMaxC: 5,
     createGuardrail: false,
   });
   const t = Template.fromStack(stack).toJSON() as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> };

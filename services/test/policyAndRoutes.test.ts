@@ -94,8 +94,7 @@ describe('Cedar policies (services/policies)', () => {
       const food = {
         packaging: rnd() < 0.5 ? ('BULK_VESSELS' as const) : ('INDIVIDUAL_PACKS' as const),
         portions,
-        cookedAt: NOW - Math.floor(rnd() * 300) * 60_000 - Math.floor(rnd() * 60_000),
-        maxMinutesSinceCooked: 240,
+        safeUntil: NOW + 60_000, // the pickup window is code-only (checked before Cedar), so keep it open here
       };
       const kind = rnd();
       const it3 = item({
@@ -119,7 +118,7 @@ describe('Cedar policies (services/policies)', () => {
 
   it('pass computed values (metres, minutes left, hours since confirmed), never coordinates', () => {
     const r = allocateRequest(ticket(), cand(item({ safeUntil: NOW + 90 * 60_000, lastConfirmed: NOW - 7 * 3_600_000 }), 3.2567), NOW);
-    expect(r.context).toEqual({ distanceMeters: 3257, quantityNeeded: 2, secondsUntilUnsafe: 5400, hoursSinceConfirmed: 7, minutesSinceCooked: 0, maxFoodMinutes: 1e9 });
+    expect(r.context).toEqual({ distanceMeters: 3257, quantityNeeded: 2, secondsUntilUnsafe: 5400, hoursSinceConfirmed: 7 });
     expect(JSON.stringify(r)).not.toContain('23.3502');
   });
 });

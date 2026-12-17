@@ -72,7 +72,6 @@ export function cloudApiToEvents(body: unknown, phoneNumberId: string): string[]
 /** A citizen asks about a child (or the Hindi word) by typing it: the report goes to safeguarding. */
 export const CHILD_WORDS = /\b(child|children|kid|minor|baby)\b|बच्च/i;
 export const STATUS_WORDS = /^\s*(status|स्थिति)\s*$/i;
-export const TEMPERATURE = /^\s*(-?\d{1,3}(?:\.\d)?)\s*(?:°?\s*c)?\s*$/i;
 
 export const TEXT = {
   greeting: [
@@ -92,13 +91,12 @@ export const TEXT = {
   registerDonor: (webUrl: string) => `To register as a food donor, visit ${webUrl}/donor`,
   donorGreeting: [
     'RaahatSetu food rescue. Send a voice note: how many portions, packed meals or bulk vessels,',
-    'what time it was cooked, the temperature, and the pickup place. Then send a photo of the packed trays with the thermometer in shot.',
+    'and the pickup place. Then send a photo of the packed trays.',
   ].join(' '),
   voiceUnclear: 'We could not understand that voice note. Please send it again, slowly, or list it in the app.',
   voiceFailed: 'We could not process that voice note. Please try again in a minute.',
-  needTrayPhoto: 'Send a photo of the packed trays with the thermometer reading in shot.',
+  needTrayPhoto: 'Send a photo of the packed trays.',
   needPickupPin: 'Share the pickup location pin (📎 > Location).',
-  needTemperature: 'Type the food temperature in °C, for example 65.',
   listed: 'Listed. We are finding a volunteer and a place that can serve it. Keep the food safe until pickup.',
   notApproved: 'Your food donor account is waiting for coordinator approval.',
 } as const;

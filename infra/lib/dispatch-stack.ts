@@ -46,10 +46,6 @@ export interface DispatchStackProps extends StackProps {
   handoffCodeDigits: number;
   acceptWaitMinutes: number;
   createGuardrail: boolean;
-  /** PLACEHOLDER food limits, kept in config until checked against official food safety guidance. */
-  foodMaxMinutes: number;
-  foodHotMinC: number;
-  foodColdMaxC: number;
   /** Optional coordinator email for P0 and P2 alerts (SNS email; never SMS). Confirm the subscription by email. */
   alertEmail?: string;
   /**
@@ -252,10 +248,6 @@ export class DispatchStack extends Stack {
         BUCKET: bucket.bucketName,
         HANDOFF_CODE_DIGITS: digitsParam.stringValue,
         ACCEPT_WAIT_MS: String(props.acceptWaitMinutes * 60_000),
-        // PLACEHOLDER food safety limits (cdk.json): confirm with official guidance before real use.
-        FOOD_MAX_MINUTES: String(props.foodMaxMinutes),
-        FOOD_HOT_MIN_C: String(props.foodHotMinC),
-        FOOD_COLD_MAX_C: String(props.foodColdMaxC),
       },
     };
     const fn = (id: string, file: string, handler: string, extra: Partial<lambda.FunctionProps> = {}) =>
@@ -550,13 +542,14 @@ export class DispatchStack extends Stack {
     for (const t of [tickets, volunteers, supply]) t.grantReadWriteData(timerFn);
     events.grantWriteData(timerFn);
     machine.grantStartExecution(timerFn); // a no-movement re-queue resumes the workflow at Match
+    timerFn.addToRolePolicy(s3Policy(['s3:DeleteObject'], ['raw/'])); // an expired food booking's tray photo, unread
     const schedulerRole = new iam.Role(this, 'TimerInvokeRole', {
       assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com', { conditions: { StringEquals: { 'aws:SourceAccount': this.account } } }),
       description: 'Lets EventBridge Scheduler invoke the timer Lambda, and nothing else',
     });
     schedulerRole.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [timerFnArn] }));
     // Only these functions set or clear timers. The timer Lambda itself never does.
-    for (const f of [awaitFn, volunteerFn]) {
+    for (const f of [awaitFn, volunteerFn, donorFn]) { // donor: a food booking's expiry timer
       f.addEnvironment('TIMER_GROUP', timerGroup.scheduleGroupName);
       f.addEnvironment('TIMER_TARGET_ARN', timerFnArn);
       f.addEnvironment('TIMER_ROLE_ARN', schedulerRole.roleArn);

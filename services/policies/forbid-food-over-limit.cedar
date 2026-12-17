@@ -1,5 +1,4 @@
-// Food past its time limit (config, computed in code) is never dispatched,
-// and a meal point must be able to take every portion.
+// A meal point must be able to take every portion. (The pickup window is checked in code.)
 forbid (
   principal is Dispatch::Ticket,
   action == Dispatch::Action::"allocate",
@@ -7,5 +6,5 @@ forbid (
 )
 when {
   principal.runType == "food" &&
-  (context.minutesSinceCooked >= context.maxFoodMinutes || resource.available < context.quantityNeeded)
+  resource.available < context.quantityNeeded
 };

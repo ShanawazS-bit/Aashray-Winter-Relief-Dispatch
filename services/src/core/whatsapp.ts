@@ -10,7 +10,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { log } from '../lib/log.js';
 import { reporterView, toReporterState } from '../lib/states.js';
 import { heardText, transcriptText, validateVoiceExtraction } from '../lib/voice.js';
-import { CHILD_WORDS, STATUS_WORDS, TEMPERATURE, TEXT, type Inbound } from '../lib/whatsapp.js';
+import { CHILD_WORDS, STATUS_WORDS, TEXT, type Inbound } from '../lib/whatsapp.js';
 import { HttpError } from './errors.js';
 import { phoneHash, postListing } from './food.js';
 import type { ChatSession, Deps } from './ports.js';
@@ -51,7 +51,6 @@ function resetDraft(s: ChatSession) {
   delete s.pinName;
   delete s.childConcern;
   delete s.voice;
-  delete s.temperatureC;
 }
 
 async function statusReply(deps: Deps, s: ChatSession, now: number): Promise<string> {
@@ -122,7 +121,7 @@ async function savedPickups(deps: Deps, donorId: string) {
   return [...seen.values()].slice(0, MAX_PICKUPS);
 }
 
-async function readVoice(deps: Deps, s: ChatSession, m: { id: string; mediaId: string }, replies: string[], now: number) {
+async function readVoice(deps: Deps, s: ChatSession, m: { id: string; mediaId: string }, replies: string[]) {
   const key = voiceKey(s.draftId);
   await deps.messenger.saveMedia(m.mediaId, key);
   let transcript: unknown;
@@ -134,28 +133,18 @@ async function readVoice(deps: Deps, s: ChatSession, m: { id: string; mediaId: s
   const text = transcript === undefined ? '' : transcriptText(transcript);
   if (!text) return void replies.push(transcript === undefined ? TEXT.voiceFailed : TEXT.voiceUnclear);
   const pickups = await savedPickups(deps, s.donorId!);
-  const res = validateVoiceExtraction(await deps.listingModel.extract(text, pickups.map((p) => p.name)), pickups.length, now);
+  const res = validateVoiceExtraction(await deps.listingModel.extract(text, pickups.map((p) => p.name)), pickups.length);
   if (!res.ok) return void replies.push(TEXT.voiceUnclear);
   const p = res.value.pickupIndex === undefined ? undefined : pickups[res.value.pickupIndex];
   s.voice = { ...res.value, ...(p ? { pickupName: p.name, pickupLat: p.lat, pickupLng: p.lng } : {}) };
-  if (res.value.temperatureC !== undefined) s.temperatureC = res.value.temperatureC;
   replies.push(heardText(res.value, p?.name));
-}
-
-function listingRefusal(deps: Deps, reason: string): string {
-  const f = deps.config.food;
-  if (reason === 'TOO_OLD') return `This food was cooked more than ${f.maxMinutesSinceCooked / 60} hours ago, so it can't be sent. Please discard it safely.`;
-  if (reason === 'TEMPERATURE_UNSAFE') return `That temperature is unsafe (hot food ${f.hotMinC}°C or more, chilled ${f.coldMaxC}°C or less), so it can't be sent.`;
-  return TEXT.voiceUnclear;
 }
 
 async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string[], now: number) {
   if (m.kind === 'text' && STATUS_WORDS.test(m.text)) return void replies.push(await statusReply(deps, s, now));
-  const temp = m.kind === 'text' ? TEMPERATURE.exec(m.text) : null;
-  if (temp) s.temperatureC = Number(temp[1]);
   if (m.kind === 'audio') {
     delete s.voice; // a new note replaces the last one
-    await readVoice(deps, s, m, replies, now);
+    await readVoice(deps, s, m, replies);
     if (!s.voice) return; // the reply already says what went wrong
   }
   if (m.kind === 'image' && !(await savePhoto(deps, s, m.mediaId, replies))) return;
@@ -164,7 +153,7 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
     log.info('whatsapp message not handled', { reasonCode: m.type || 'none' });
     return void replies.push(TEXT.unsupported);
   }
-  if (m.kind === 'text' && !temp) return;
+  if (m.kind === 'text') return;
 
   if (!s.voice) return void replies.push('Now send a voice note about the food.');
   const lat = s.lat ?? s.voice.pickupLat;
@@ -172,7 +161,6 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
   const missing: string[] = [];
   if (!s.photo) missing.push(TEXT.needTrayPhoto);
   if (lat === undefined || lng === undefined) missing.push(TEXT.needPickupPin);
-  if (s.temperatureC === undefined) missing.push(TEXT.needTemperature);
   if (missing.length) return void replies.push(missing.join(' '));
 
   const donor = await deps.repo.getVolunteer(s.donorId!);
@@ -181,8 +169,6 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
     await postListing(deps, donor, s.draftId, {
       packaging: s.voice.packaging,
       portions: s.voice.portions,
-      cookedAt: s.voice.cookedAt,
-      temperatureC: s.temperatureC,
       pickupName: s.lat !== undefined ? (s.pinName ?? 'WhatsApp location pin') : s.voice.pickupName,
       lat,
       lng,
@@ -191,7 +177,7 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
     if (!(e instanceof HttpError) || e.status !== 422) throw e;
     await deps.images.delete(rawKey(s.draftId));
     resetDraft(s);
-    return void replies.push(listingRefusal(deps, e.code));
+    return void replies.push(TEXT.voiceUnclear);
   }
   s.lastTicketId = s.draftId;
   log.info('whatsapp listing posted', { ticketId: s.draftId });

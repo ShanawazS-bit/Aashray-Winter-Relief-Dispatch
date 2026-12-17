@@ -12,9 +12,6 @@ new DispatchStack(app, 'WinterReliefDispatch', {
   handoffCodeDigits: Number(ctx('handoffCodeDigits') ?? 6),
   acceptWaitMinutes: Number(ctx('acceptWaitMinutes') ?? 15),
   alertEmail: ctx('alertEmail') || undefined,
-  foodMaxMinutes: Number(ctx('foodMaxMinutes') ?? 240),
-  foodHotMinC: Number(ctx('foodHotMinC') ?? 60),
-  foodColdMaxC: Number(ctx('foodColdMaxC') ?? 5),
   // WhatsApp, one of:
   //   -c whatsappMetaPhoneNumberId=<Meta phone number ID>       direct Cloud API (Meta test number works)
   //   -c whatsappWabaId=waba-... -c whatsappPhoneNumberId=phone-number-id-...   End User Messaging Social

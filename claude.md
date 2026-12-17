@@ -48,7 +48,8 @@ Dispatch rules (IMPORTANT, enforce server-side, cover each with a test)
 * Night (10 PM to 6 AM IST): no solo dispatch. A run needs two accepted volunteers or a verified NGO partner vehicle. This includes runs that would end after 10 PM.
 * Volunteers need coordinator approval before they see any ticket.
 * A shelter transfer closes only with the volunteer's photo AND the caretaker confirming a 4-digit OTP or QR code. Codes are server-generated, single-use, expiring, stored hashed, with limited attempts.
-* Food listings declare packed or bulk_vessels, cooked time and temperature proof. No dispatch without a photo of the packed trays.
+* Food listings declare packed or bulk_vessels (no cooked time or temperature, decided 2026-12-17: the volunteer judges the food at pickup). Ready food not picked up within the pickup window (placeholder 3 h) is not dispatched. No dispatch without a photo of the packed trays.
+* A booking ("ready at", 15 min to 24 h ahead) dispatches nothing until the donor marks it ready with the tray photo; the window starts then. Unmarked bookings close by timer (BOOKING_EXPIRED) and their photo is deleted.
 * Unclaimed reports lose one confidence level at 15 minutes and go stale at 30 unless confirmed. Stale tickets are not dispatched. A confirmation resets the clock.
 * Supply holds expire and release if the team drops out.
 * Reporters see only Received, Assigned, Resolved. No map, pin, volunteer identity or outcome detail, in the UI or the API response.
@@ -77,7 +78,7 @@ Gotchas
 * WhatsApp free-form replies work only within 24 hours of the user's last message. A later update (Assigned, Resolved) needs a Meta-approved template.
 * Citizen-page text goes through `useT()` (web/src/lib/i18n.tsx). A server status message needs a Hindi entry with the exact English key; a test checks every one.
 * Nova and other services may differ by region. Keep region and model ID in config.
-* Cedar: compute values such as hoursSinceCooked in code and pass them as context.
+* Cedar: compute time values (such as hoursSinceConfirmed) in code and pass them as context.
 * API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.
 * Vitest pulls its own Vite version: keep web/vite.config.ts out of web's tsc include.
 * Events sort key is the ticket version (vNNNNNNNNNN), not the timestamp: same-millisecond changes listed out of order. The in-memory repo hides this, so test against DynamoDB Local.

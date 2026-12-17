@@ -1,4 +1,3 @@
-import { DEFAULT_FOOD_LIMITS } from '../../lib/food.js';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
 import type { Deps, Messenger, Timers, Transcriber, Workflow } from '../../core/ports.js';
 import { BedrockListingModel, SocialMessenger, TranscribeTranscriber } from './whatsapp.js';
@@ -80,12 +79,6 @@ export function awsDeps(): Promise<Deps> {
         maxUploadBytes: 2 * 1024 * 1024,
         acceptWaitMs: Number(env('ACCEPT_WAIT_MS') || 15 * 60_000),
         webUrl: env('WEB_URL'),
-        // PLACEHOLDER limits from cdk.json context (foodMaxMinutes, foodHotMinC, foodColdMaxC).
-        food: {
-          maxMinutesSinceCooked: Number(env('FOOD_MAX_MINUTES') || DEFAULT_FOOD_LIMITS.maxMinutesSinceCooked),
-          hotMinC: Number(env('FOOD_HOT_MIN_C') || DEFAULT_FOOD_LIMITS.hotMinC),
-          coldMaxC: Number(env('FOOD_COLD_MAX_C') || DEFAULT_FOOD_LIMITS.coldMaxC),
-        },
       },
     };
   })();

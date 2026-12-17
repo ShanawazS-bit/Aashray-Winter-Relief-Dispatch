@@ -52,9 +52,6 @@ function tableDefsFromStack(): Record<keyof Tables, Omit<CreateTableCommandInput
     webOrigins: ['http://localhost:5173'],
     handoffCodeDigits: 6,
     acceptWaitMinutes: 15,
-    foodMaxMinutes: 240,
-    foodHotMinC: 60,
-    foodColdMaxC: 5,
     createGuardrail: false,
   });
   const res = (Template.fromStack(stack).toJSON() as { Resources: Record<string, { Type: string; Properties: Record<string, unknown> }> }).Resources;
@@ -158,13 +155,23 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
   });
 
   it('food runs: byDonor lists only that donor, and dedupe never merges a report into a food run', async () => {
-    const food = { packaging: 'BULK_VESSELS' as const, portions: 20, cookedAt: ist(14), temperatureC: 65, safeUntil: ist(18), pickupName: 'x', donorId: 'donor-a' };
+    const food = { packaging: 'BULK_VESSELS' as const, portions: 20, readyAt: ist(14), safeUntil: ist(17), pickupName: 'x', donorId: 'donor-a' };
     const mine = [ticket({ createdAt: ist(14) + 1, food, donorId: 'donor-a' }), ticket({ createdAt: ist(14) + 2, food, donorId: 'donor-a' })];
     const theirs = ticket({ createdAt: ist(14) + 3, food: { ...food, donorId: 'donor-b' }, donorId: 'donor-b' });
     for (const t of [...mine, theirs]) expect(await repo.createFoodRun(t, ev(t))).toBe(true);
     expect(await repo.createFoodRun(mine[0]!, ev(mine[0]!))).toBe(false); // never twice
     expect((await repo.listDonorListings('donor-a', 10)).map((t) => t.ticketId)).toEqual([mine[1]!.ticketId, mine[0]!.ticketId]);
     expect(await repo.findOpenTicketsInCells([mine[0]!.geohash7])).toEqual([]);
+
+    // A booking: Food ready and the expiry timer race; exactly one wins.
+    const booking = ticket({ createdAt: ist(14) + 4, status: 'booked', food, donorId: 'donor-a' });
+    expect(await repo.createFoodRun(booking, ev(booking))).toBe(true);
+    const at = ist(15);
+    const ready = { ticketId: booking.ticketId, from: ['booked' as const], expectedVersion: 0, to: 'received' as const, event: { actorRole: 'donor' as const, actorPseudoId: 'p', reasonCode: 'FOOD_READY' }, nowMs: at };
+    const expire = { ticketId: booking.ticketId, from: ['booked' as const], to: 'closed_by_coordinator' as const, set: { closeReason: 'BOOKING_EXPIRED' }, event: { actorRole: 'system' as const, actorPseudoId: 'system', reasonCode: 'BOOKING_EXPIRED' }, nowMs: at };
+    const won = await Promise.all([repo.transition(ready), repo.transition(expire)]);
+    expect(won.filter(Boolean)).toHaveLength(1);
+    expect(['received', 'closed_by_coordinator']).toContain((await repo.getTicket(booking.ticketId))!.status);
   });
 
   it('buddy pairing is one transaction, single use, and invites stay out of the volunteer list', async () => {

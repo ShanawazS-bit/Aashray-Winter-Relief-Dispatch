@@ -10,9 +10,6 @@
     "notifier": "mock",
     "handoffCodeDigits": 6,
     "acceptWaitMinutes": 15,
-    "createGuardrail": true,
-    "foodMaxMinutes": 240,
-    "foodHotMinC": 60,
-    "foodColdMaxC": 5
+    "createGuardrail": true
   }
 }

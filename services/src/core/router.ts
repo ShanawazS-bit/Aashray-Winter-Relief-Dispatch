@@ -55,6 +55,7 @@ export const ROUTES: Route[] = [
   { group: 'donor', method: 'POST', pattern: /^\/donor\/listings\/upload$/, handler: (d, r) => F.requestListingUpload(d, r.principal, r.body) },
   { group: 'donor', method: 'POST', pattern: /^\/donor\/listings$/, handler: (d, r) => F.createListing(d, r.principal, r.body) },
   { group: 'donor', method: 'GET', pattern: /^\/donor\/listings$/, handler: (d, r) => F.listDonorListings(d, r.principal) },
+  { group: 'donor', method: 'POST', pattern: new RegExp(`^/donor/listings/${ID}/ready$`), handler: (d, r, [id]) => F.markReady(d, r.principal, id!) },
   { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/register$/, handler: (d, r) => V.registerVolunteer(d, r.principal) },
   { group: 'volunteer', method: 'GET', pattern: /^\/volunteer\/me$/, handler: (d, r) => V.getMe(d, r.principal) },
   { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/buddy\/invite$/, handler: (d, r) => V.buddyInvite(d, r.principal) },

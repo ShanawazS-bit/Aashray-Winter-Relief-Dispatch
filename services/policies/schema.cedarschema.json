@@ -83,14 +83,6 @@
               "hoursSinceConfirmed": {
                 "type": "Long",
                 "required": true
-              },
-              "minutesSinceCooked": {
-                "type": "Long",
-                "required": true
-              },
-              "maxFoodMinutes": {
-                "type": "Long",
-                "required": true
               }
             }
           }

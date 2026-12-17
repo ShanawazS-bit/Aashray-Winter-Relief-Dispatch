@@ -4,9 +4,10 @@
  * meal point instead of a person. Donors see only their own listings and three states.
  */
 import { geohash, COARSE_PRECISION, ZONE_PRECISION } from '../lib/geo.js';
-import { validateListing } from '../lib/food.js';
+import { PICKUP_WINDOW_MS, validateListing } from '../lib/food.js';
 import { log } from '../lib/log.js';
 import { pseudonymize } from '../lib/handoffCode.js';
+import { isNightRun } from '../lib/nightRule.js';
 import { toReporterState } from '../lib/states.js';
 import { requireGroup, type Principal } from './auth.js';
 import { HttpError } from './errors.js';
@@ -61,7 +62,7 @@ export async function getDonorMe(deps: Deps, p: Principal | undefined) {
   return { registered: true, approved: d.approved, whatsapp: !!d.phoneHash };
 }
 
-/** Presigned upload for the photo of the packed trays (with the thermometer reading in shot). */
+/** Presigned upload for the photo of the packed trays. */
 export async function requestListingUpload(deps: Deps, p: Principal | undefined, body: Record<string, unknown>) {
   await approvedDonor(deps, p);
   const id = listingId(body.listingId);
@@ -70,9 +71,10 @@ export async function requestListingUpload(deps: Deps, p: Principal | undefined,
 }
 
 /**
- * Post a listing. Unsafe food (too old, in the temperature danger zone) is refused here and
- * never becomes a run. No dispatch without the tray photo: if it was not uploaded, the blur
- * step fails and the run goes to a coordinator.
+ * Post a listing. With `readyAt` it is a booking: coordinators see it on the map, nothing is
+ * dispatched until the donor marks it ready (with the tray photo), and it closes by itself if
+ * that never happens. No dispatch without the tray photo: if it was not uploaded, the blur step
+ * fails and the run goes to a coordinator.
  */
 export async function createListing(deps: Deps, p: Principal | undefined, body: Record<string, unknown>) {
   return postListing(deps, await approvedDonor(deps, p), listingId(body.listingId), body);
@@ -81,7 +83,7 @@ export async function createListing(deps: Deps, p: Principal | undefined, body: 
 /** Shared by the app and WhatsApp: the caller has already checked `donor` is an approved donor. */
 export async function postListing(deps: Deps, donor: Volunteer, id: string, body: Record<string, unknown>) {
   const now = deps.clock.now();
-  const res = validateListing(body, now, deps.config.food);
+  const res = validateListing(body, now);
   if (!res.ok) throw new HttpError(422, res.reason);
   const { lat, lng, ...food } = res.value;
 
@@ -89,12 +91,13 @@ export async function postListing(deps: Deps, donor: Volunteer, id: string, body
   if (existing) {
     if (existing.donorId !== donor.volunteerId) throw new HttpError(409, 'LISTING_EXISTS');
     if (existing.status === 'received') await deps.workflow.start(id, 0, false); // replay: make sure it started
-    return { listingId: id };
+    return listed(existing);
   }
+  const booked = body.readyAt !== undefined;
 
   const ticket: Ticket = {
     ticketId: id,
-    status: 'received',
+    status: booked ? 'booked' : 'received',
     version: 0,
     lat,
     lng,
@@ -121,13 +124,59 @@ export async function postListing(deps: Deps, donor: Volunteer, id: string, body
     actorRole: 'donor',
     actorPseudoId: pseudonymize(deps.config.pepper, donor.volunteerId),
     fromState: 'none',
-    toState: 'received',
-    reasonCode: 'FOOD_LISTED',
+    toState: ticket.status,
+    reasonCode: booked ? 'FOOD_BOOKED' : 'FOOD_LISTED',
   });
   if (!created) throw new HttpError(409, 'LISTING_EXISTS');
-  await deps.workflow.start(id, 0, false);
-  log.info('food listed', { ticketId: id, packaging: food.packaging, portions: food.portions });
+  if (booked) await deps.timers.set(bookingTimerName(id), food.safeUntil, { kind: 'booking_expiry', ticketId: id });
+  else await deps.workflow.start(id, 0, false);
+  log.info(booked ? 'food booked' : 'food listed', { ticketId: id, count: food.portions });
+  return listed(ticket);
+}
+
+export const bookingTimerName = (id: string) => `book-${id}`;
+
+/** The night rule is applied at dispatch; telling the donor up front avoids a surprise. */
+const listed = (t: Ticket) => ({
+  listingId: t.ticketId,
+  ...(t.status === 'booked' && t.food && { readyAt: t.food.readyAt, nightPickup: isNightRun(t.food.readyAt, t.food.readyAt) }),
+});
+
+/** The booked food is ready: the tray photo is uploaded. The pickup window starts now. */
+export async function markReady(deps: Deps, p: Principal | undefined, id: string) {
+  const donor = await approvedDonor(deps, p);
+  const t = await deps.repo.getTicket(id);
+  if (!t || t.donorId !== donor.volunteerId || !t.food) throw new HttpError(404, 'NOT_FOUND');
+  const now = deps.clock.now();
+  if (t.status === 'booked') {
+    const moved = await deps.repo.transition({
+      ticketId: id,
+      from: ['booked'],
+      expectedVersion: t.version,
+      to: 'received',
+      set: { food: { ...t.food, readyAt: now, safeUntil: now + PICKUP_WINDOW_MS }, capturedAt: now, lastConfirmedAt: now },
+      event: { actorRole: 'donor', actorPseudoId: pseudonymize(deps.config.pepper, donor.volunteerId), reasonCode: 'FOOD_READY' },
+      nowMs: now,
+    });
+    if (!moved) return markReady(deps, p, id); // raced with expiry or a double tap: decide on the new state
+  } else if (t.closeReason === 'BOOKING_EXPIRED') throw new HttpError(409, 'NOT_BOOKED');
+  else if (t.status !== 'received') return { listingId: id }; // a replay after the run moved on
+  await deps.workflow.start(id, 0, false); // idempotent: a replay of a ready listing only makes sure it started
+  await deps.timers.clear(bookingTimerName(id));
   return { listingId: id };
+}
+
+/** Timer: a booking nobody marked ready closes; its photo (if any) is deleted unread. */
+export async function expireBooking(deps: Deps, id: string) {
+  const closed = await deps.repo.transition({
+    ticketId: id,
+    from: ['booked'],
+    to: 'closed_by_coordinator',
+    set: { closeReason: 'BOOKING_EXPIRED' },
+    event: { actorRole: 'system', actorPseudoId: 'system', reasonCode: 'BOOKING_EXPIRED' },
+    nowMs: deps.clock.now(),
+  });
+  if (closed) await deps.images.delete(rawKey(id));
 }
 
 /** A donor's own listings: what they listed and three states. No team, no destination, no map. */
@@ -136,6 +185,7 @@ export async function listDonorListings(deps: Deps, p: Principal | undefined) {
   const now = deps.clock.now();
   return (await deps.repo.listDonorListings(donor.volunteerId, DONOR_LIST_LIMIT)).map((t) => {
     const state = toReporterState(t.status);
+    const booked = t.status === 'booked';
     const notSent = t.status === 'escalated' || (state === 'Received' && t.food !== undefined && now >= t.food.safeUntil);
     // Proof (from Aashray v3): the meal point's one-time code closed it. Only the fact and time, never the place.
     const delivered = t.closeReason === 'HANDOFF_CONFIRMED';
@@ -145,8 +195,14 @@ export async function listDonorListings(deps: Deps, p: Principal | undefined) {
       portions: t.food?.portions,
       createdAt: t.createdAt,
       state,
+      readyAt: t.food?.readyAt ?? null,
+      booked,
       deliveredAt: delivered ? t.updatedAt : null,
-      message: delivered
+      message: booked
+        ? 'Booked. When the food is packed, add the tray photo and tap Food ready. Nothing is sent before that.'
+        : t.closeReason === 'BOOKING_EXPIRED'
+        ? 'This booking closed because it was never marked ready.'
+        : delivered
         ? 'Delivered. The meal point confirmed it received the food with its one-time code.'
         : notSent
         ? 'A coordinator is looking at this listing. Keep the food safe or discard it if it passes its limit.'

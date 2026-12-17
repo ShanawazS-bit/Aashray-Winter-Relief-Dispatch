@@ -14,9 +14,6 @@ beforeAll(() => {
     webOrigins: ['http://localhost:5173'],
     handoffCodeDigits: 6,
     acceptWaitMinutes: 15,
-    foodMaxMinutes: 240,
-    foodHotMinC: 60,
-    foodColdMaxC: 5,
     createGuardrail: true,
     whatsapp: { mode: 'social', wabaId: 'waba-0123456789abcdef0123456789abcdef', phoneNumberId: 'phone-number-id-0123456789abcdef0123456789abcdef' },
   });
@@ -153,7 +150,7 @@ describe('infrastructure rules', () => {
       .filter(([, r]) => JSON.stringify(r).includes('scheduler:CreateSchedule'))
       .map(([id]) => id.replace(/ServiceRole.*$/, ''))
       .sort();
-    expect(timerSetters).toEqual(['AwaitAcceptStep', 'VolunteerApi']);
+    expect(timerSetters).toEqual(['AwaitAcceptStep', 'DonorApi', 'VolunteerApi']); // donor: a food booking's expiry timer
 
     // Alerts: two encrypted topics, no SMS, publish only by functions that escalate.
     expect(Object.keys(t.findResources('AWS::SNS::Topic')).filter((k) => /^P[02]Alerts/.test(k))).toHaveLength(2);
@@ -181,9 +178,6 @@ describe('WhatsApp through the Meta Cloud API', () => {
       webOrigins: ['http://localhost:5173'],
       handoffCodeDigits: 6,
       acceptWaitMinutes: 15,
-      foodMaxMinutes: 240,
-      foodHotMinC: 60,
-      foodColdMaxC: 5,
       createGuardrail: false,
       whatsapp: { mode: 'cloud-api', metaPhoneNumberId: '1620771004442749' },
     });

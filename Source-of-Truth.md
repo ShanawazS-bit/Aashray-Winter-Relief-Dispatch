@@ -188,7 +188,7 @@ Known limits
 Open questions
 * Who provides transport to shelters when no partner vehicle is free?
 * Which NGO staffs the coordinator role overnight? This is the most important one. Without an answer, escalated tickets have no one behind them.
-* What food age and temperature limits apply? Keep them in config until checked against official food safety guidance.
+* What pickup window should ready food have (3 h placeholder)? Cooked time and temperature were dropped (17 Dec); confirm with partner NGOs whether that is acceptable.
 * How long are blurred images and location records kept? (Proposed answers are in section 7; confirm with the NGO partner.)
 * How are volunteers vetted in a real pilot?
 15. Decisions made (contradictions resolved)
@@ -222,7 +222,7 @@ Deployed as the CDK stack WinterReliefDispatch in ap-southeast-2 (Sydney). Branc
 Area	Built	Why
 Tier 1 loop	Report, blur, triage, dedupe, match, dispatch, close, reporter status	The demo's happy path, end to end on AWS
 Tier 2	Freshness decay (computed from timestamps), hold-expiry sweep, wave dispatch (5, then 10 after 90 s), 20-minute no-movement timer, buddy teams, P0/P2 queues, bed sharding, Cedar on Verified Permissions, road-time ranking on Amazon Location	Tier 1 was solid, so Tier 2 safety and scale features went in
-Food rescue	Donors (coordinator-approved) list packed meals or bulk vessels with cooked time, temperature and a tray photo showing the thermometer. Too old or unsafe temperature: refused. Bulk needs a car or van. Delivery closes only with the meal point's code and a drop-off photo	The team asked for it; it reuses the same workflow, so it added little risk
+Food rescue (changed 17 Dec)	Donors (coordinator-approved) list packed meals or bulk vessels with a tray photo, now or booked ahead (ready at). Cooked time and temperature were dropped to keep listing quick: the volunteer judges the food at pickup, and ready food not picked up within 3 h is not sent. Bulk needs a car or van. Delivery closes only with the meal point's code and a drop-off photo	The team asked for it; it reuses the same workflow, so it added little risk
 WhatsApp front door	Citizens send a photo and a location pin (CHILD flags a child, STATUS checks progress). Donors send a voice note in Hindi or English; Transcribe and Bedrock extract the listing, code validates it. Meta Cloud API webhook with signature check	Most people in Jharkhand already use WhatsApp; no app to open or install
 Jharkhand focus	Fake seed shelters, blanket depots and meal points in Ranchi, Jamshedpur and Dhanbad; coordinator map centred on Ranchi	The pilot region
 From Aashray v3	Reporter taps with rule-based urgency; English/हिन्दी switch on citizen pages; donor proof of delivery	The parts v3 did better than this spec (17.3)
@@ -255,7 +255,12 @@ Optional photo	The photo is the only evidence a coordinator gets and drives dedu
 17.4 Defects found in system testing (all fixed and retested)
 D1 Coordinator approve failed (invalid DynamoDB condition). D2 WhatsApp webhook failed while Meta's token was not yet filled in. D3 Amplify served its placeholder page after deploy. D4 A child-concern report with nobody in the photo went to P2 instead of P0; escalation now decides P0 itself.
 
-17.5 Still open
+17.5 Food made simpler, plus ready-at booking (17 Dec 2026)
+* The team made food rescue the main pitch (party and wedding surplus) and asked for less friction: cooked time and temperature are gone from the website, WhatsApp and the Cedar policy. Tradeoff: the app can no longer refuse food by age or temperature at intake; the volunteer judges it at pickup, and ready food not picked up within 3 h (placeholder) is never dispatched.
+* Ready-at booking: a caterer books a pickup 15 min to 24 h ahead. Coordinators see it on the map; volunteers see nothing until the donor taps Food ready with the tray photo (the tray-photo rule is kept). Unmarked bookings close by timer and their photo is deleted. Not built: holding meal point capacity at booking time, and booking by WhatsApp.
+
+17.6 Still open
+* The Meta access token expired at about 17:30 IST (Graph API 401): replace it in Secrets Manager, ideally with a permanent System User token.
 * Real WhatsApp messages need the Meta access token and app secret typed into Secrets Manager and the webhook set in Meta's dashboard.
 * The Hindi text needs review by a native speaker. Staff screens are English only.
 * Consent of the photographed person, coordinator staffing overnight, and volunteer vetting (section 14) are unchanged.

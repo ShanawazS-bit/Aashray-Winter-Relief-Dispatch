@@ -1,4 +1,4 @@
-import { minutesSinceCooked, type Packaging } from './food.js';
+import type { Packaging } from './food.js';
 import { haversineKm } from './geo.js';
 
 /** meal_point: a fixed place that serves food (shelter kitchen or hunger spot); `available` is portions it can take tonight. */
@@ -40,7 +40,7 @@ export interface MatchContext {
   lng: number;
   headcount: number;
   /** Set for a food run: only meal points, sized by portions, bulk only where it can be served. */
-  food?: { packaging: Packaging; portions: number; cookedAt: number; maxMinutesSinceCooked: number };
+  food?: { packaging: Packaging; portions: number; safeUntil: number };
 }
 
 /**
@@ -51,7 +51,7 @@ export function isEligible(item: SupplyItem, ctx: MatchContext & { distanceKm: n
   // A report never gets a meal point; a food run gets nothing else.
   if ((item.type === 'meal_point') !== (ctx.food !== undefined)) return false;
   if (ctx.food) {
-    if (minutesSinceCooked(ctx.food.cookedAt, ctx.nowMs) >= ctx.food.maxMinutesSinceCooked) return false;
+    if (ctx.nowMs >= ctx.food.safeUntil) return false; // past its pickup window
     if (ctx.food.packaging === 'BULK_VESSELS' && item.servesBulk !== true) return false;
     if (item.available < ctx.food.portions) return false;
   }

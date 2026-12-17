@@ -156,7 +156,7 @@ describe.skipIf(!live)('live system', () => {
     for (const id of opened) if (c) await http('POST', `/coordinator/tickets/${id}/close`, { auth: c, body: { reason: 'FALSE_REPORT' } }).catch(() => {}); // 409 if already closed
     await signOut().catch(() => {});
     for (const u of created) await idp.send(new AdminDeleteUserCommand({ UserPoolId: o.UserPoolId, Username: u })).catch(() => {});
-  });
+  }, 120_000);
 
   it('ST-01 public config leads with 112 and is never cached', async () => {
     const c = await http('GET', '/config');

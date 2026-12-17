@@ -139,7 +139,7 @@ describe('citizen reports over WhatsApp', () => {
 describe('donor listings over WhatsApp', () => {
   const call = (method: string, path: string, body: Record<string, unknown>, p?: Principal) => route(d, { method, path, body, principal: p, headers: {} });
   const heard = (over: Record<string, unknown> = {}) =>
-    JSON.stringify({ portions: 40, packaging: 'INDIVIDUAL_PACKS', cookedTime: '13:30', temperatureC: null, pickupChoice: 0, ...over });
+    JSON.stringify({ portions: 40, packaging: 'INDIVIDUAL_PACKS', pickupChoice: 0, ...over });
 
   async function registerPhone() {
     expect((await call('POST', '/donor/register', { whatsapp: DONOR_PHONE }, DONOR)).status).toBe(200);
@@ -148,7 +148,7 @@ describe('donor listings over WhatsApp', () => {
   async function pastListing() {
     const listingId = randomUUID();
     await d.images.put(`raw/${listingId}.jpg`, JPEG, 'image/jpeg');
-    const body = { listingId, packaging: 'INDIVIDUAL_PACKS', portions: 5, cookedAt: clock.now() - 10 * 60_000, temperatureC: 65, pickupName: '[FAKE] Ratu Road kitchen', lat: 23.3821, lng: 85.2915 };
+    const body = { listingId, packaging: 'INDIVIDUAL_PACKS', portions: 5, pickupName: '[FAKE] Ratu Road kitchen', lat: 23.3821, lng: 85.2915 };
     expect((await call('POST', '/donor/listings', body, DONOR)).status).toBe(200);
     await d.workflow.lastRun;
     return listingId;
@@ -162,20 +162,19 @@ describe('donor listings over WhatsApp', () => {
     expect((await call('POST', '/donor/register', { whatsapp: '+919811100003' }, DONOR)).status).toBe(409);
   });
 
-  it('voice note + tray photo + temperature becomes a food run at the saved pickup', async () => {
+  it('voice note + tray photo becomes a food run at the saved pickup', async () => {
     await registerPhone();
     const past = await pastListing();
     d.transcriber.text = 'chaalis packet khana, dedh baje bana, Ratu Road kitchen';
     d.listingModel.output = heard();
     const r1 = await send(DONOR_PHONE, voice());
     expect(r1[0]).toBe(TEXT.donorGreeting);
-    expect(r1[1]).toContain('We heard: 40 packed meals, cooked 13:30, pickup "[FAKE] Ratu Road kitchen"');
+    expect(r1[1]).toContain('We heard: 40 packed meals, pickup "[FAKE] Ratu Road kitchen"');
     expect(d.listingModel.lastPickups).toEqual(['[FAKE] Ratu Road kitchen']);
     expect([...d.images.objects.keys()].some((k) => k.startsWith('voice/'))).toBe(false); // recording deleted
-    expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.needTemperature]);
-    expect(await send(DONOR_PHONE, text('68 C'))).toEqual([TEXT.listed]);
+    expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.listed]);
     const run = ticketsNow().find((t) => t.ticketId !== past && t.donorId === 'donor-fake-1');
-    expect(run).toMatchObject({ lat: 23.3821, lng: 85.2915, food: { packaging: 'INDIVIDUAL_PACKS', portions: 40, temperatureC: 68, pickupName: '[FAKE] Ratu Road kitchen' } });
+    expect(run).toMatchObject({ lat: 23.3821, lng: 85.2915, food: { packaging: 'INDIVIDUAL_PACKS', portions: 40, pickupName: '[FAKE] Ratu Road kitchen' } });
     expect(run!.status).not.toBe('received');
     expect(await send(DONOR_PHONE, text('status'))).toEqual([expect.stringMatching(/^Your last listing: (Received|Assigned|Resolved)\.$/)]);
   });
@@ -183,23 +182,11 @@ describe('donor listings over WhatsApp', () => {
   it('asks for a pin when the pickup matched none of the saved points', async () => {
     await registerPhone();
     d.transcriber.text = 'forty packs';
-    d.listingModel.output = heard({ pickupChoice: null, temperatureC: 70 });
+    d.listingModel.output = heard({ pickupChoice: null });
     await send(DONOR_PHONE, voice());
     expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.needPickupPin]);
     expect(await send(DONOR_PHONE, pin({ pinName: 'Mess gate' }))).toEqual([TEXT.listed]);
-    expect(ticketsNow().find((t) => t.donorId)).toMatchObject({ lat: SPOT.lat, food: { pickupName: 'Mess gate', temperatureC: 70 } });
-  });
-
-  it('refuses food past the limit and deletes the tray photo', async () => {
-    await registerPhone();
-    d.transcriber.text = 'x';
-    d.listingModel.output = heard({ cookedTime: '08:00', pickupChoice: null, temperatureC: 70 });
-    await send(DONOR_PHONE, voice());
-    await send(DONOR_PHONE, pin());
-    const r = await send(DONOR_PHONE, photo());
-    expect(r[0]).toContain("can't be sent");
-    expect(ticketsNow()).toHaveLength(0);
-    expect([...d.images.objects.keys()].filter((k) => k.startsWith('raw/'))).toEqual([]);
+    expect(ticketsNow().find((t) => t.donorId)).toMatchObject({ lat: SPOT.lat, food: { pickupName: 'Mess gate' } });
   });
 
   it('never dispatches on invalid model output or a failed transcription', async () => {
@@ -216,7 +203,7 @@ describe('donor listings over WhatsApp', () => {
     await registerPhone();
     d.repo.volunteers.get('donor-fake-1')!.approved = false;
     d.transcriber.text = 'x';
-    d.listingModel.output = heard({ pickupChoice: null, temperatureC: 70 });
+    d.listingModel.output = heard({ pickupChoice: null });
     await send(DONOR_PHONE, voice());
     await send(DONOR_PHONE, pin());
     expect(await send(DONOR_PHONE, photo())).toEqual([TEXT.notApproved]);

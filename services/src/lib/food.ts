@@ -6,9 +6,9 @@
  * - BULK_VESSELS: only a team that brings a CAR or VAN, and only to a meal point that has the
  *   headcount and the utensils to serve it at once (`servesBulk`).
  *
- * The limits below are PLACEHOLDERS kept in config, as Source-of-Truth.md asks, until they are
- * checked against official food safety guidance. A temperature photo and a timer do not prove
- * food is safe: the volunteer still checks it at pickup.
+ * No cooked time or temperature (decided 2026-12-17, to keep listing quick): the volunteer judges
+ * the food at pickup, and a listing not picked up within PICKUP_WINDOW_MS is never dispatched.
+ * A donor may book ahead ("ready at"): nothing is dispatched until they add the tray photo.
  */
 import { isValidLatLng } from './geo.js';
 
@@ -20,26 +20,19 @@ export type VehicleType = (typeof VEHICLE_TYPES)[number];
 /** Vehicles that can carry bulk vessels safely. */
 export const BULK_VEHICLES: ReadonlySet<VehicleType> = new Set(['CAR', 'VAN']);
 
-export interface FoodLimits {
-  /** Longest time from cooking to dispatch. */
-  maxMinutesSinceCooked: number;
-  /** Hot food must be at or above this (°C). */
-  hotMinC: number;
-  /** Chilled food must be at or below this (°C). */
-  coldMaxC: number;
-}
-
-/** PLACEHOLDERS: confirm against official food safety guidance before any real use. */
-export const DEFAULT_FOOD_LIMITS: FoodLimits = { maxMinutesSinceCooked: 240, hotMinC: 60, coldMaxC: 5 };
-
 export const MAX_PORTIONS = 500;
+/** PLACEHOLDER: how long ready food waits for pickup before it is not sent. Confirm with partners. */
+export const PICKUP_WINDOW_MS = 3 * 3_600_000;
+/** A booking is for later today or tonight: at least 15 minutes ahead, at most 24 hours. */
+export const MIN_BOOK_AHEAD_MS = 15 * 60_000;
+export const MAX_BOOK_AHEAD_MS = 24 * 3_600_000;
 
 export interface FoodDetails {
   packaging: Packaging;
   portions: number;
-  cookedAt: number;
-  temperatureC: number;
-  /** cookedAt + the limit: never dispatched after this. */
+  /** When the food is (or will be) ready for pickup. */
+  readyAt: number;
+  /** readyAt + PICKUP_WINDOW_MS: never dispatched after this. */
   safeUntil: number;
   pickupName: string;
   /** The donor's own id, so they can see their listings. Never shown to volunteers. */
@@ -48,39 +41,29 @@ export interface FoodDetails {
 
 export type ListingResult =
   | { ok: true; value: Omit<FoodDetails, 'donorId'> & { lat: number; lng: number } }
-  | { ok: false; reason: 'INVALID_LISTING' | 'TOO_OLD' | 'TEMPERATURE_UNSAFE' | 'COOKED_IN_FUTURE' };
+  | { ok: false; reason: 'INVALID_LISTING' | 'INVALID_READY_AT' };
 
-export const minutesSinceCooked = (cookedAt: number, nowMs: number) => Math.max(0, Math.floor((nowMs - cookedAt) / 60_000));
-
-export function foodSafeUntil(cookedAt: number, limits: FoodLimits): number {
-  return cookedAt + limits.maxMinutesSinceCooked * 60_000;
-}
-
-/** Temperature outside the danger zone: hot-held or chilled. */
-export function temperatureSafe(c: number, limits: FoodLimits): boolean {
-  return c >= limits.hotMinC || c <= limits.coldMaxC;
-}
-
-/** Validate what a donor submits. Unsafe food is refused at intake, never queued. */
-export function validateListing(body: Record<string, unknown>, nowMs: number, limits: FoodLimits): ListingResult {
-  const { packaging, portions, cookedAt, temperatureC, pickupName, lat, lng } = body;
+/**
+ * Validate what a donor submits. `readyAt` is optional: absent means ready now; present books
+ * the pickup ahead (15 min to 24 h from now).
+ */
+export function validateListing(body: Record<string, unknown>, nowMs: number): ListingResult {
+  const { packaging, portions, pickupName, lat, lng, readyAt } = body;
   if (typeof packaging !== 'string' || !(PACKAGING as readonly string[]).includes(packaging)) return { ok: false, reason: 'INVALID_LISTING' };
   if (typeof portions !== 'number' || !Number.isInteger(portions) || portions < 1 || portions > MAX_PORTIONS) return { ok: false, reason: 'INVALID_LISTING' };
-  if (typeof cookedAt !== 'number' || !Number.isFinite(cookedAt)) return { ok: false, reason: 'INVALID_LISTING' };
-  if (typeof temperatureC !== 'number' || !Number.isFinite(temperatureC) || temperatureC < -30 || temperatureC > 120) return { ok: false, reason: 'INVALID_LISTING' };
   if (typeof pickupName !== 'string' || !pickupName.trim() || pickupName.length > 80) return { ok: false, reason: 'INVALID_LISTING' };
   if (typeof lat !== 'number' || typeof lng !== 'number' || !isValidLatLng(lat, lng)) return { ok: false, reason: 'INVALID_LISTING' };
-  if (cookedAt > nowMs + 2 * 60_000) return { ok: false, reason: 'COOKED_IN_FUTURE' };
-  if (minutesSinceCooked(cookedAt, nowMs) >= limits.maxMinutesSinceCooked) return { ok: false, reason: 'TOO_OLD' };
-  if (!temperatureSafe(temperatureC, limits)) return { ok: false, reason: 'TEMPERATURE_UNSAFE' };
+  if (readyAt !== undefined && (typeof readyAt !== 'number' || !Number.isFinite(readyAt) || readyAt < nowMs + MIN_BOOK_AHEAD_MS || readyAt > nowMs + MAX_BOOK_AHEAD_MS)) {
+    return { ok: false, reason: 'INVALID_READY_AT' };
+  }
+  const ready = readyAt ?? nowMs;
   return {
     ok: true,
     value: {
       packaging: packaging as Packaging,
       portions,
-      cookedAt,
-      temperatureC,
-      safeUntil: foodSafeUntil(cookedAt, limits),
+      readyAt: ready,
+      safeUntil: ready + PICKUP_WINDOW_MS,
       // Plain text only: shown to the assigned team as the pickup label.
       pickupName: [...pickupName.trim()].filter((ch) => ch >= ' ' && ch !== '<' && ch !== '>').join(''),
       lat,

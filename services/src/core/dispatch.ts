@@ -1,4 +1,5 @@
 import { canCarry } from '../lib/food.js';
+import { expireBooking } from './food.js';
 /**
  * Tier 2 dispatch timing (Source-of-Truth §4.6, §8):
  *  - Wave dispatch: wake the closest 5 free volunteers, then 90 s later the next 10. Never a
@@ -107,4 +108,5 @@ export async function requeueIfNoMovement(deps: Deps, ticketId: string, version:
 export async function onTimer(deps: Deps, p: TimerPayload): Promise<void> {
   if (p.kind === 'wave') await sendWave(deps, p.ticketId, p.wave);
   else if (p.kind === 'no_movement') await requeueIfNoMovement(deps, p.ticketId, p.version);
+  else if (p.kind === 'booking_expiry') await expireBooking(deps, p.ticketId);
 }
