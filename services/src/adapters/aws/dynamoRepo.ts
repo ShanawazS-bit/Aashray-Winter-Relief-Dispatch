@@ -18,7 +18,7 @@ import type { VehicleType } from '../../lib/food.js';
 import { planAcrossShards, shardKey, type ShardTake } from '../../lib/shards.js';
 import type { SupplyItem } from '../../lib/match.js';
 import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
-import type { CreateResult, ReportRecord, Repo, Ticket, TicketEvent, TransitionArgs, Volunteer } from '../../core/ports.js';
+import type { ChatSession, CreateResult, ReportRecord, Repo, Ticket, TicketEvent, TransitionArgs, Volunteer } from '../../core/ports.js';
 
 type TxItem = NonNullable<TransactWriteCommandInput['TransactItems']>[number];
 
@@ -32,6 +32,8 @@ export interface Tables {
 const HOLD = 'HOLD#';
 /** Upper bound on pages per call, so one request cannot run away with a Lambda's time budget. */
 const INVITE = 'INVITE#';
+const CHAT = 'CHAT#';
+const CHAT_TTL_S = 24 * 3600;
 
 /** Zero-padded so string order is numeric order. */
 export const eventSortKey = (version: number) => `v${String(version).padStart(10, '0')}`;
@@ -792,5 +794,59 @@ export class DynamoRepo implements Repo {
   async listEvents(ticketId: string) {
     const items = await this.queryAll({ TableName: this.t.events, KeyConditionExpression: 'ticketId = :t', ExpressionAttributeValues: { ':t': ticketId } });
     return items.map(({ sk: _sk, ...e }) => e as unknown as TicketEvent);
+  }
+
+  async getChat(senderHash: string) {
+    const r = await this.doc.send(new GetCommand({ TableName: this.t.tickets, Key: { pk: `${CHAT}${senderHash}` }, ConsistentRead: true }));
+    if (!r.Item) return undefined;
+    const { pk: _pk, ttl: _ttl, ...rest } = r.Item;
+    return rest as ChatSession;
+  }
+
+  async putChat(s: ChatSession, expectedVersion: number | undefined) {
+    try {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.t.tickets,
+          // TTL (seconds) clears abandoned drafts; lat/lng here are deleted with the item.
+          Item: { pk: `${CHAT}${s.senderHash}`, ...s, version: (expectedVersion ?? 0) + 1, ttl: Math.floor(s.updatedAt / 1000) + CHAT_TTL_S },
+          ConditionExpression: expectedVersion === undefined ? 'attribute_not_exists(pk)' : 'version = :v',
+          ...(expectedVersion === undefined ? {} : { ExpressionAttributeValues: { ':v': expectedVersion } }),
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
+  }
+
+  /** Sparse `byPhone` index: only donors who registered a WhatsApp number carry phoneHash. */
+  async findDonorsByPhoneHash(phoneHash: string) {
+    const items = await this.queryAll({
+      TableName: this.t.volunteers,
+      IndexName: 'byPhone',
+      KeyConditionExpression: 'phoneHash = :p',
+      ExpressionAttributeValues: { ':p': phoneHash },
+    });
+    return items as unknown as Volunteer[];
+  }
+
+  async setDonorPhone(volunteerId: string, phoneHash: string) {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.t.volunteers,
+          Key: { volunteerId },
+          UpdateExpression: 'SET phoneHash = :p',
+          ConditionExpression: 'kind = :donor AND (attribute_not_exists(phoneHash) OR phoneHash = :p)',
+          ExpressionAttributeValues: { ':p': phoneHash, ':donor': 'donor' },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
   }
 }

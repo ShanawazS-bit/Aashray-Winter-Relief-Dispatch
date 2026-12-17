@@ -18,6 +18,7 @@ beforeAll(() => {
     foodHotMinC: 60,
     foodColdMaxC: 5,
     createGuardrail: true,
+    whatsapp: { wabaId: 'waba-0123456789abcdef0123456789abcdef', phoneNumberId: 'phone-number-id-0123456789abcdef0123456789abcdef' },
   });
   t = Template.fromStack(stack);
 }, 60_000);
@@ -66,6 +67,20 @@ describe('infrastructure rules', () => {
     });
   });
 
+  it('WhatsApp: own encrypted topic, its own role, never reads raw photos or supply', () => {
+    t.hasResourceProperties('AWS::SNS::Topic', { DisplayName: 'WRD inbound WhatsApp', KmsMasterKeyId: Match.anyValue() });
+    t.hasResourceProperties('AWS::SNS::Subscription', { Protocol: 'lambda' });
+    t.hasResourceProperties('AWS::DynamoDB::Table', { GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'byPhone' })]) });
+    const wa = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('WhatsApp'))![1]);
+    expect(wa).toContain('social-messaging:SendWhatsAppMessage');
+    expect(wa).toContain('transcription-job/wa-*');
+    expect(wa).not.toMatch(/Supply/);
+    expect(wa).not.toContain('"transcribe:*"');
+    for (const prefix of ['voice/', 'transcripts/']) {
+      t.hasResourceProperties('AWS::S3::Bucket', { LifecycleConfiguration: { Rules: Match.arrayWith([Match.objectLike({ Prefix: prefix, ExpirationInDays: 1 })]) } });
+    }
+  });
+
   it('protects the API with WAF', () => {
     t.resourceCountIs('AWS::WAFv2::WebACLAssociation', 1);
     t.hasResourceProperties('AWS::WAFv2::WebACL', { Scope: 'REGIONAL' });
@@ -96,11 +111,11 @@ describe('infrastructure rules', () => {
   it('keeps model ID in SSM config', () => {
     t.hasResourceProperties('AWS::SSM::Parameter', { Name: '/wrd/bedrock/model-id', Value: 'global.amazon.nova-2-lite-v1:0' });
 
-    // Triage may call the model only through the configured inference profile.
+    // Triage and WhatsApp (voice-note extraction) may call the model only through the configured inference profile.
     const policies = JSON.stringify(t.findResources('AWS::IAM::Policy'));
     expect(policies).toContain('inference-profile/global.amazon.nova-2-lite-v1:0');
     expect(policies).toContain('arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0');
-    expect(policies.match(/bedrock:InferenceProfileArn/g)?.length).toBe(2);
+    expect(policies.match(/bedrock:InferenceProfileArn/g)?.length).toBe(4); // 2 conditions x 2 functions
 
     // Self sign-ups join the volunteer group through a post-confirmation trigger, which may only add to groups.
     t.hasResourceProperties('AWS::Cognito::UserPool', { LambdaConfig: { PostConfirmation: Match.anyValue() } });
@@ -145,7 +160,7 @@ describe('infrastructure rules', () => {
       .filter(([, r]) => JSON.stringify(r).includes('sns:Publish') && JSON.stringify(r).includes('P0Alerts'))
       .map(([id]) => id.replace(/ServiceRole.*$/, ''))
       .sort();
-    expect(publishers).toEqual(['BlurStep', 'EscalateStep', 'HoldSweeper', 'MatchStep', 'PublicApi', 'TriageStep', 'VolunteerApi']);
+    expect(publishers).toEqual(['BlurStep', 'EscalateStep', 'HoldSweeper', 'MatchStep', 'PublicApi', 'TriageStep', 'VolunteerApi', 'WhatsApp']); // WhatsApp submits reports, which can reopen a stale ticket
     for (const [, r] of Object.entries(t.findResources('AWS::IAM::Policy'))) {
       const doc = JSON.stringify(r);
       if (doc.includes('iam:PassRole')) expect(doc).toContain('scheduler.amazonaws.com');

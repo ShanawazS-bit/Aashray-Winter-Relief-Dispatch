@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { log } from '../../lib/log.js';
 import { StepError } from '../../core/errors.js';
 import { awaitAcceptStep, blurStep, escalateStep, matchStep, triageStep } from '../../core/pipeline.js';
-import type { Box, Deps, Detector, ImageStore, Notifier, TimerPayload, Timers, TriageModel, Workflow } from '../../core/ports.js';
+import type { Box, Deps, Detector, ImageStore, ListingModel, Messenger, Notifier, TimerPayload, Timers, Transcriber, TriageModel, Workflow } from '../../core/ports.js';
 
 /** In-memory image store. Local "presigned" URLs point at the dev server. */
 export class MemoryImageStore implements ImageStore {
@@ -172,5 +172,44 @@ export class LocalWorkflow implements Workflow {
       this.waiting.delete(token);
       await escalateStep(this.deps, w.ticketId, 'States.Timeout');
     }
+  }
+}
+
+/**
+ * Mock WhatsApp: records replies instead of sending them, and serves test media from `media`.
+ * Replies are never logged (they go to a phone number).
+ */
+export class MockMessenger implements Messenger {
+  sent: { to: string; text: string }[] = [];
+  media = new Map<string, { body: Uint8Array; mime: string }>();
+  constructor(private images: ImageStore) {}
+
+  async send(to: string, text: string) {
+    this.sent.push({ to, text });
+  }
+  async saveMedia(mediaId: string, key: string) {
+    const m = this.media.get(mediaId);
+    if (!m) throw new Error('media not found');
+    await this.images.put(key, m.body, m.mime);
+    return m.mime;
+  }
+}
+
+/** Test transcriber: returns `text` as a Transcribe-shaped result, or undefined when `fail` is set. */
+export class FakeTranscriber implements Transcriber {
+  text = '';
+  fail = false;
+  async transcribe() {
+    return this.fail ? undefined : { results: { transcripts: [{ transcript: this.text }] } };
+  }
+}
+
+/** Test listing model: returns `output` verbatim (so tests can feed invalid JSON too). */
+export class FakeListingModel implements ListingModel {
+  output = '';
+  lastPickups: string[] = [];
+  async extract(_t: string, pickups: string[]) {
+    this.lastPickups = pickups;
+    return this.output;
   }
 }

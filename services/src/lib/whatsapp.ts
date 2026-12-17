@@ -1,0 +1,74 @@
+/**
+ * WhatsApp front door (pure). AWS End User Messaging Social publishes each Meta webhook to SNS:
+ * an AWS header plus `whatsAppWebhookEntry`, the Meta payload as a JSON string. Everything in it
+ * is untrusted input from the public.
+ */
+import { isValidLatLng } from './geo.js';
+
+export type Inbound =
+  | { id: string; from: string; kind: 'text'; text: string }
+  | { id: string; from: string; kind: 'image' | 'audio'; mediaId: string }
+  | { id: string; from: string; kind: 'location'; lat: number; lng: number; pinName?: string }
+  | { id: string; from: string; kind: 'other' };
+
+const WA_ID = /^\d{8,15}$/;
+const MEDIA_ID = /^[A-Za-z0-9]{1,100}$/;
+const MSG_ID = /^[A-Za-z0-9._=+/-]{1,200}$/;
+
+const clean = (s: string, max: number) => [...s].filter((ch) => ch >= ' ' && ch !== '<' && ch !== '>').join('').trim().slice(0, max);
+
+/** Incoming messages only; delivery statuses and anything malformed are dropped. */
+export function parseWhatsAppEvent(snsMessage: string): Inbound[] {
+  let entry: unknown;
+  try {
+    entry = JSON.parse((JSON.parse(snsMessage) as { whatsAppWebhookEntry?: string }).whatsAppWebhookEntry ?? '');
+  } catch {
+    return [];
+  }
+  const out: Inbound[] = [];
+  for (const change of (entry as { changes?: { value?: { messages?: unknown[] } }[] })?.changes ?? []) {
+    for (const raw of change.value?.messages ?? []) {
+      const m = raw as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- validated field by field below
+      if (typeof m.from !== 'string' || !WA_ID.test(m.from) || typeof m.id !== 'string' || !MSG_ID.test(m.id)) continue;
+      const base = { id: m.id, from: `+${m.from}` };
+      if (m.type === 'text' && typeof m.text?.body === 'string') out.push({ ...base, kind: 'text', text: clean(m.text.body, 500) });
+      else if ((m.type === 'image' || m.type === 'audio') && typeof m[m.type]?.id === 'string' && MEDIA_ID.test(m[m.type].id)) {
+        out.push({ ...base, kind: m.type, mediaId: m[m.type].id });
+      } else if (m.type === 'location' && isValidLatLng(Number(m.location?.latitude), Number(m.location?.longitude))) {
+        const pinName = typeof m.location.name === 'string' ? clean(m.location.name, 80) : '';
+        out.push({ ...base, kind: 'location', lat: Number(m.location.latitude), lng: Number(m.location.longitude), ...(pinName ? { pinName } : {}) });
+      } else out.push({ ...base, kind: 'other' });
+    }
+  }
+  return out;
+}
+
+/** A citizen asks about a child (or the Hindi word) by typing it: the report goes to safeguarding. */
+export const CHILD_WORDS = /\b(child|children|kid|minor|baby)\b|बच्च/i;
+export const STATUS_WORDS = /^\s*(status|स्थिति)\s*$/i;
+export const TEMPERATURE = /^\s*(-?\d{1,3}(?:\.\d)?)\s*(?:°?\s*c)?\s*$/i;
+
+export const TEXT = {
+  greeting: [
+    'RaahatSetu winter relief. In an emergency call 112 now.',
+    'To report someone sleeping out in the cold: send a photo, then share your location pin (📎 > Location).',
+    'If a child may be involved, type CHILD. Type STATUS any time to check your report.',
+  ].join('\n'),
+  needLocation: 'Got the photo. Now share your location pin (📎 > Location). Call 112 in an emergency.',
+  needPhoto: 'Got the location. Now send a photo. Faces are blurred before anyone sees it.',
+  received: 'Received. A coordinator team is on it. We do not share who helps or where. Type STATUS to check.',
+  noReport: 'No report from this number yet. Send a photo and your location pin.',
+  slowDown: 'Too many messages. Please wait a little. In an emergency call 112.',
+  voiceForDonors: 'Voice notes are for registered food donors. To report someone, send a photo and your location pin.',
+  donorGreeting: [
+    'RaahatSetu food rescue. Send a voice note: how many portions, packed meals or bulk vessels,',
+    'what time it was cooked, the temperature, and the pickup place. Then send a photo of the packed trays with the thermometer in shot.',
+  ].join(' '),
+  voiceUnclear: 'We could not understand that voice note. Please send it again, slowly, or list it in the app.',
+  voiceFailed: 'We could not process that voice note. Please try again in a minute.',
+  needTrayPhoto: 'Send a photo of the packed trays with the thermometer reading in shot.',
+  needPickupPin: 'Share the pickup location pin (📎 > Location).',
+  needTemperature: 'Type the food temperature in °C, for example 65.',
+  listed: 'Listed. We are finding a volunteer and a place that can serve it. Keep the food safe until pickup.',
+  notApproved: 'Your food donor account is waiting for coordinator approval.',
+} as const;

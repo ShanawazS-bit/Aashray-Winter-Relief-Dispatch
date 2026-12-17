@@ -131,6 +131,12 @@ Optional: `npx cdk deploy -c alertEmail=you@example.org` subscribes an address t
 
 Caterers sign up as food donors (a coordinator approves them) and list surplus food: packaging, portions, cooked time, temperature and a photo of the packed trays with the thermometer in shot. Individual packs can go with any volunteer. Bulk vessels go only with a volunteer whose coordinator-checked vehicle is a car or van, and only to a shelter kitchen or hunger spot that can serve them. The time and temperature limits in `infra/cdk.json` are placeholders until checked against official food safety guidance.
 
+## WhatsApp
+
+Citizens can report on WhatsApp: send a photo and a location pin (type CHILD if a child may be involved, STATUS to check). Mess managers who linked their number on the donor page can list food with a voice note in Hindi or English, then the tray photo. Both use the same pipeline as the app. Photos pass through Meta before we blur them.
+
+To switch it on: link a WhatsApp Business Account in the AWS End User Messaging Social console (Meta's sign-up and business verification), then deploy with `-c whatsappWabaId=waba-... -c whatsappPhoneNumberId=phone-number-id-...`. Locally and in tests a mock messenger stands in.
+
 ## Not built yet
 
-WebSocket live updates, CloudWatch RUM, voice notes (Tier 3). Food packs delivered to individual people (packs go to meal points only).
+WebSocket live updates, CloudWatch RUM. Food packs delivered to individual people (packs go to meal points only). Pushed WhatsApp status updates (need Meta-approved templates; citizens type STATUS instead).

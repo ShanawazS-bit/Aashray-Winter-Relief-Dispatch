@@ -85,7 +85,7 @@ describe('listing rules (pure)', () => {
 describe('donor role', () => {
   it('donors need coordinator approval before they can list', async () => {
     d.repo.volunteers.delete('donor-fake-1');
-    expect((await call('POST', '/donor/register', {}, DONOR)).body).toEqual({ approved: false });
+    expect((await call('POST', '/donor/register', {}, DONOR)).body).toEqual({ approved: false, whatsapp: false });
     expect((await call('POST', '/donor/listings/upload', { listingId: randomUUID() }, DONOR)).status).toBe(403);
     expect((await call('POST', '/coordinator/volunteers/donor-fake-1/approve', { verified: true, kind: 'partner_vehicle', vehicleType: 'VAN' }, COORD)).body).toMatchObject({
       kind: 'donor', // a donor stays a donor

@@ -13,6 +13,8 @@ import { HttpError } from './errors.js';
 import type { Deps, Ticket, Volunteer } from './ports.js';
 import { rawKey } from './report.js';
 
+/** Indian mobile numbers in E.164. */
+export const INDIAN_MOBILE = /^\+91[6-9]\d{9}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const DONOR_LIST_LIMIT = 50;
 
@@ -29,8 +31,17 @@ async function approvedDonor(deps: Deps, p: Principal | undefined): Promise<Volu
   return d;
 }
 
-export async function registerDonor(deps: Deps, p: Principal | undefined) {
+/** Hash of a WhatsApp number, as stored on the donor and computed for each inbound message. */
+export const phoneHash = (pepper: string, e164: string) => pseudonymize(pepper, `phone:${e164}`);
+
+/**
+ * Register as a donor. An optional Indian mobile number (+91...) lets the donor list by WhatsApp;
+ * only its keyed hash is stored. It can be set once; a coordinator approves the donor either way.
+ */
+export async function registerDonor(deps: Deps, p: Principal | undefined, body: Record<string, unknown> = {}) {
   const who = requireGroup(p, 'donor');
+  const phone = typeof body.whatsapp === 'string' ? body.whatsapp.replace(/[\s-]/g, '') : undefined;
+  if (phone !== undefined && phone !== '' && !INDIAN_MOBILE.test(phone)) throw new HttpError(400, 'INVALID_PHONE');
   const d = await deps.repo.registerVolunteer({
     volunteerId: who.userId,
     displayName: (who.displayName ?? 'Donor').slice(0, 40),
@@ -39,14 +50,15 @@ export async function registerDonor(deps: Deps, p: Principal | undefined) {
     kind: 'donor',
   });
   if (d.kind !== 'donor') throw new HttpError(409, 'ALREADY_A_VOLUNTEER');
-  return { approved: d.approved };
+  if (phone && !(await deps.repo.setDonorPhone(who.userId, phoneHash(deps.config.pepper, phone)))) throw new HttpError(409, 'PHONE_ALREADY_SET');
+  return { approved: d.approved, whatsapp: !!(phone || d.phoneHash) };
 }
 
 export async function getDonorMe(deps: Deps, p: Principal | undefined) {
   const who = requireGroup(p, 'donor');
   const d = await deps.repo.getVolunteer(who.userId);
   if (!d || d.kind !== 'donor') return { registered: false };
-  return { registered: true, approved: d.approved };
+  return { registered: true, approved: d.approved, whatsapp: !!d.phoneHash };
 }
 
 /** Presigned upload for the photo of the packed trays (with the thermometer reading in shot). */
@@ -63,8 +75,11 @@ export async function requestListingUpload(deps: Deps, p: Principal | undefined,
  * step fails and the run goes to a coordinator.
  */
 export async function createListing(deps: Deps, p: Principal | undefined, body: Record<string, unknown>) {
-  const donor = await approvedDonor(deps, p);
-  const id = listingId(body.listingId);
+  return postListing(deps, await approvedDonor(deps, p), listingId(body.listingId), body);
+}
+
+/** Shared by the app and WhatsApp: the caller has already checked `donor` is an approved donor. */
+export async function postListing(deps: Deps, donor: Volunteer, id: string, body: Record<string, unknown>) {
   const now = deps.clock.now();
   const res = validateListing(body, now, deps.config.food);
   if (!res.ok) throw new HttpError(422, res.reason);

@@ -6,6 +6,7 @@ import type { TicketState } from '../lib/states.js';
 import type { RouteRanker } from '../lib/routes.js';
 import type { SupplyPolicy } from '../lib/supplyPolicy.js';
 import type { CleanTriage } from '../lib/triage.js';
+import type { VoiceDraft } from '../lib/voice.js';
 
 export interface SupplyHoldRef {
   itemId: string;
@@ -102,6 +103,37 @@ export interface Volunteer {
   buddyId?: string;
   /** Wrong pairing codes entered in a row (locked at MAX_BUDDY_JOIN_FAILS). */
   buddyJoinFails?: number;
+  /** Donors only: keyed hash of their WhatsApp number (sparse `byPhone` index). Never the number. */
+  phoneHash?: string;
+}
+
+/**
+ * One WhatsApp sender's conversation (Tickets table, CHAT#<senderHash>, expires after a day).
+ * Holds the draft until both parts arrive. Never holds the phone number itself.
+ */
+export interface ChatSession {
+  senderHash: string;
+  version: number;
+  role: 'citizen' | 'donor';
+  donorId?: string;
+  greeted: boolean;
+  /** Rate limit: messages in the current hour window. */
+  windowStart: number;
+  msgCount: number;
+  /** Last message ids handled: SNS delivers at least once. */
+  seen: string[];
+  /** Report or listing id for the next submission (names the photo key). */
+  draftId: string;
+  photo: boolean;
+  lat?: number;
+  lng?: number;
+  pinName?: string;
+  childConcern?: boolean;
+  /** Donors: what the voice note said, and the saved pickup point it matched. */
+  voice?: VoiceDraft & { pickupName?: string; pickupLat?: number; pickupLng?: number };
+  temperatureC?: number;
+  lastTicketId?: string;
+  updatedAt: number;
 }
 
 export interface TicketEvent {
@@ -206,6 +238,14 @@ export interface Repo {
   createFoodRun(ticket: Ticket, event: TicketEvent): Promise<boolean>;
 
   listEvents(ticketId: string): Promise<TicketEvent[]>;
+
+  getChat(senderHash: string): Promise<ChatSession | undefined>;
+  /** Conditional on the version read (absent: must not exist yet). Bumps version. False on a race. */
+  putChat(s: ChatSession, expectedVersion: number | undefined): Promise<boolean>;
+  /** Donors whose WhatsApp number hashes to this (`byPhone` index). */
+  findDonorsByPhoneHash(phoneHash: string): Promise<Volunteer[]>;
+  /** Set a donor's phone hash once. False if not a donor or a different number is already set. */
+  setDonorPhone(volunteerId: string, phoneHash: string): Promise<boolean>;
 }
 
 export interface Box {
@@ -232,6 +272,24 @@ export interface ImageStore {
 export interface TriageModel {
   /** Returns raw model text. Validation happens in code. */
   extract(blurredJpeg: Uint8Array): Promise<string>;
+}
+
+/** WhatsApp through AWS End User Messaging Social. */
+export interface Messenger {
+  /** Free-form reply; only valid inside WhatsApp's 24-hour window after the user's message. */
+  send(toE164: string, text: string): Promise<void>;
+  /** Copy inbound media from Meta straight into our bucket. Returns its MIME type. */
+  saveMedia(mediaId: string, key: string): Promise<string>;
+}
+
+export interface Transcriber {
+  /** Transcribe a stored voice note (Hindi or Indian English). Returns the transcript JSON, or undefined on failure. */
+  transcribe(mediaKey: string, jobName: string): Promise<unknown>;
+}
+
+export interface ListingModel {
+  /** Returns raw model text for a voice-note transcript. Validation happens in code. */
+  extract(transcript: string, pickupNames: string[]): Promise<string>;
 }
 
 export interface Workflow {
@@ -278,6 +336,9 @@ export interface Deps {
   /** Travel times for ranking (Amazon Location on AWS). */
   routes: RouteRanker;
   timers: Timers;
+  messenger: Messenger;
+  transcriber: Transcriber;
+  listingModel: ListingModel;
   clock: Clock;
   config: {
     pepper: string;

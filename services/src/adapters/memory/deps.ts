@@ -2,7 +2,7 @@ import { DEFAULT_FOOD_LIMITS } from '../../lib/food.js';
 import type { Clock, Deps } from '../../core/ports.js';
 import { seedSupply, seedVolunteers } from '../../seed.js';
 import { onTimer } from '../../core/dispatch.js';
-import { FakeDetector, FakeTriageModel, LocalTimers, LocalWorkflow, MemoryImageStore, MockNotifier } from './local.js';
+import { FakeDetector, FakeListingModel, FakeTranscriber, FakeTriageModel, LocalTimers, LocalWorkflow, MemoryImageStore, MockMessenger, MockNotifier } from './local.js';
 import { StraightLineRouter } from '../../lib/routes.js';
 import { LocalCedarPolicy } from './cedarPolicy.js';
 import { MemoryRepo } from './memoryRepo.js';
@@ -27,6 +27,9 @@ export interface MemoryDeps extends Deps {
   policy: LocalCedarPolicy;
   routes: StraightLineRouter;
   timers: LocalTimers;
+  messenger: MockMessenger;
+  transcriber: FakeTranscriber;
+  listingModel: FakeListingModel;
 }
 
 export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: string; acceptWaitMs?: number } = {}): MemoryDeps {
@@ -37,9 +40,10 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
     for (const v of seedVolunteers(clock.now())) repo.volunteers.set(v.volunteerId, v);
   }
   const workflow = new LocalWorkflow();
+  const images = new MemoryImageStore(opts.baseUrl);
   const deps: MemoryDeps = {
     repo,
-    images: new MemoryImageStore(opts.baseUrl),
+    images,
     detector: new FakeDetector(),
     triageModel: new FakeTriageModel(),
     workflow,
@@ -47,6 +51,9 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
     policy: new LocalCedarPolicy(),
     routes: new StraightLineRouter(),
     timers: new LocalTimers(),
+    messenger: new MockMessenger(images),
+    transcriber: new FakeTranscriber(),
+    listingModel: new FakeListingModel(),
     clock,
     config: {
       pepper: 'dev-pepper-not-secret',

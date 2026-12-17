@@ -1,6 +1,7 @@
 import { DEFAULT_FOOD_LIMITS } from '../../lib/food.js';
 import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-secrets-manager';
-import type { Deps, Timers, Workflow } from '../../core/ports.js';
+import type { Deps, Messenger, Timers, Transcriber, Workflow } from '../../core/ports.js';
+import { BedrockListingModel, SocialMessenger, TranscribeTranscriber } from './whatsapp.js';
 import { BedrockTriageModel, LogNotifier, RekognitionDetector, S3ImageStore, SfnWorkflow } from './services.js';
 import { AvpSupplyPolicy } from './avpPolicy.js';
 import { DynamoRepo } from './dynamoRepo.js';
@@ -28,6 +29,13 @@ const noTimers: Timers = {
   },
 };
 
+/** Only the WhatsApp function gets these env vars (and IAM for them). */
+const notConfigured = (what: string) => async () => {
+  throw new Error(`${what} not configured for this function`);
+};
+const noMessenger: Messenger = { send: notConfigured('messenger'), saveMedia: notConfigured('messenger') };
+const noTranscriber: Transcriber = { transcribe: notConfigured('transcriber') };
+
 let cached: Promise<Deps> | undefined;
 
 /** Built once per cold start. Each Lambda only receives the env vars (and IAM grants) it needs. */
@@ -40,6 +48,7 @@ export function awsDeps(): Promise<Deps> {
       if (pepper.length < 16) throw new Error('pepper secret missing');
     }
     const guardrail = env('GUARDRAIL_ID') ? { id: env('GUARDRAIL_ID'), version: env('GUARDRAIL_VERSION') || 'DRAFT' } : undefined;
+    const images = new S3ImageStore(env('BUCKET'));
     return {
       repo: new DynamoRepo({
         tickets: env('TICKETS_TABLE'),
@@ -47,7 +56,7 @@ export function awsDeps(): Promise<Deps> {
         volunteers: env('VOLUNTEERS_TABLE'),
         events: env('EVENTS_TABLE'),
       }),
-      images: new S3ImageStore(env('BUCKET')),
+      images,
       detector: new RekognitionDetector(),
       triageModel: new BedrockTriageModel(env('BEDROCK_MODEL_ID'), guardrail),
       workflow: env('STATE_MACHINE_ARN') ? new SfnWorkflow(env('STATE_MACHINE_ARN')) : noWorkflow,
@@ -56,6 +65,9 @@ export function awsDeps(): Promise<Deps> {
       policy: new AvpSupplyPolicy(env('POLICY_STORE_ID')),
       routes: new LocationRouteRanker(),
       timers: env('TIMER_GROUP') ? new SchedulerTimers(env('TIMER_GROUP'), env('TIMER_TARGET_ARN'), env('TIMER_ROLE_ARN')) : noTimers,
+      messenger: env('WA_PHONE_NUMBER_ID') ? new SocialMessenger(env('WA_PHONE_NUMBER_ID'), env('BUCKET')) : noMessenger,
+      transcriber: env('KMS_KEY_ARN') ? new TranscribeTranscriber(env('BUCKET'), images, env('KMS_KEY_ARN')) : noTranscriber,
+      listingModel: new BedrockListingModel(env('BEDROCK_MODEL_ID'), guardrail),
       clock: { now: () => Date.now() },
       config: {
         pepper,

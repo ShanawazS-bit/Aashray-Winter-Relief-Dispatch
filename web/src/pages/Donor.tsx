@@ -14,9 +14,34 @@ interface Listing {
   message: string;
 }
 
+/** Link a WhatsApp number (stored only as a hash) so the donor can list by voice note. */
+function WhatsAppNumber({ onDone }: { onDone: () => Promise<void> }) {
+  const [phone, setPhone] = useState('+91');
+  const [msg, setMsg] = useState('');
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await api('POST', '/donor/register', { whatsapp: phone });
+      await onDone();
+    } catch (er) {
+      setMsg(errorText(er));
+    }
+  }
+  return (
+    <form className="card" onSubmit={save}>
+      <label>
+        WhatsApp number (optional, to list food by voice note)
+        <input type="tel" inputMode="tel" autoComplete="tel" pattern="\+91[6-9][0-9]{9}" value={phone} onChange={(e) => setPhone(e.target.value.replace(/[^+0-9]/g, ''))} />
+      </label>
+      <button type="submit">Link number</button>
+      {msg && <p className="error" role="alert">{msg}</p>}
+    </form>
+  );
+}
+
 /** Food donors: list surplus food. Every listing is checked again at pickup. All demo data is fake. */
 export default function Donor() {
-  const [me, setMe] = useState<{ approved?: boolean } | null>(null);
+  const [me, setMe] = useState<{ approved?: boolean; whatsapp?: boolean } | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
     (async () => {
@@ -37,6 +62,8 @@ export default function Donor() {
       <h1>List surplus food</h1>
       {err && <p className="error">{err}</p>}
       {me && !approved && <p className="warn">Thanks for signing up. A coordinator must approve you before you can list food.</p>}
+      {me && !me.whatsapp && <WhatsAppNumber onDone={async () => setMe(await api('GET', '/donor/me'))} />}
+      {me?.whatsapp && <p className="hint">Your WhatsApp number is linked: you can also list food by sending us a voice note.</p>}
       {approved && <ListingForm onDone={listings.refresh} />}
       {approved && (
         <>

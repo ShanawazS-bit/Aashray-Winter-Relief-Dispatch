@@ -181,6 +181,27 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     expect(await repo.unpairVolunteers('vol-fake-asha', partner)).toBe(false);
   });
 
+  it('WhatsApp: chat sessions are version-guarded, expire, and byPhone finds only that donor', async () => {
+    const now = ist(14);
+    const chat = { senderHash: 'h-chat', version: 0, role: 'citizen' as const, greeted: true, windowStart: now, msgCount: 1, seen: ['m1'], draftId: randomUUID(), photo: false, updatedAt: now };
+    expect(await repo.putChat(chat, undefined)).toBe(true);
+    expect(await repo.putChat(chat, undefined)).toBe(false); // two first messages race: one wins
+    const stored = (await repo.getChat('h-chat'))!;
+    expect(stored).toMatchObject({ version: 1, seen: ['m1'] });
+    expect(stored).not.toHaveProperty('ttl');
+    expect(await repo.putChat({ ...stored, msgCount: 2 }, 1)).toBe(true);
+    expect(await repo.putChat({ ...stored, msgCount: 3 }, 1)).toBe(false); // stale version loses
+    expect(await repo.findOpenTicketsInCells(['ttnfv2u'])).toEqual([]); // CHAT# items never look like tickets
+
+    await repo.registerVolunteer({ volunteerId: 'donor-wa', displayName: '[FAKE] Mess', approved: true, verified: false, kind: 'donor' });
+    expect(await repo.setDonorPhone('donor-wa', 'ph-1')).toBe(true);
+    expect(await repo.setDonorPhone('donor-wa', 'ph-1')).toBe(true); // same number again is fine
+    expect(await repo.setDonorPhone('donor-wa', 'ph-2')).toBe(false); // set once
+    expect(await repo.setDonorPhone('vol-fake-asha', 'ph-3')).toBe(false); // volunteers never get one
+    expect((await repo.findDonorsByPhoneHash('ph-1')).map((v) => v.volunteerId)).toEqual(['donor-wa']);
+    expect(await repo.findDonorsByPhoneHash('ph-2')).toEqual([]);
+  });
+
   it('byArea finds free, on-shift volunteers by zone (verified only when asked)', async () => {
     const zone = geohash(28.6139, 77.209, 4);
     const free = await repo.listAvailableVolunteersInZones([zone], { verifiedOnly: false, seenSince: 0 });

@@ -33,6 +33,8 @@ export async function presignedPost(upload: { url: string; fields: Record<string
 /** Human-readable messages for API error codes. */
 export const ERRORS: Record<string, string> = {
   TOO_OLD: 'This food was cooked too long ago to be sent out.',
+  INVALID_PHONE: 'Enter an Indian mobile number as +91 followed by 10 digits.',
+  PHONE_ALREADY_SET: 'A different WhatsApp number is already linked. Ask a coordinator to change it.',
   TEMPERATURE_UNSAFE: 'Hot food must be kept hot and cold food cold. This temperature is unsafe.',
   COOKED_IN_FUTURE: 'Check the cooked time.',
   INVALID_LISTING: 'Please fill in every field.',

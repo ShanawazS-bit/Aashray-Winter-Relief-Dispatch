@@ -18,6 +18,7 @@ Data	DynamoDB
 Rules	Verified Permissions (Cedar)
 Maps and routing	Amazon Location Service (rendered with MapLibre GL)
 Alerts	SNS
+WhatsApp front door	AWS End User Messaging Social (Meta WhatsApp Business account linked in the console)
 Config and secrets	SSM Parameter Store, Secrets Manager
 Monitoring and audit	CloudWatch (including RUM), X-Ray, CloudTrail
 Give each Lambda its own least-privilege IAM role.
@@ -35,8 +36,10 @@ Workflow
 * Check model IDs and AWS API parameters against current AWS docs. Do not rely on memory.
 Privacy and safety (IMPORTANT, never trade these for speed)
 * Blur faces before anything else reads an image. Bedrock and users only ever get the blurred copy. If blurring fails, stop and send the ticket to a coordinator.
+* Accepted exception (decided 2026-12-17): WhatsApp photos pass through Meta's servers before we can blur them. Nothing of ours reads them before blur.
 * Delete the raw image when the ticket closes. An S3 lifecycle rule (1 day) is the backstop.
 * Never log images, exact coordinates, phone numbers or task tokens.
+* WhatsApp numbers are stored only as a keyed hash (donors' `phoneHash`, chat `senderHash`). Voice notes and transcripts are deleted as soon as they are read.
 * Exact location goes only to the assigned volunteer and coordinators. Enforce this in the API, not the UI. The live map is for coordinators only.
 * Reports involving children or suspected trafficking go to a coordinator with official helpline details, never to volunteer dispatch.
 * "Declined help" is a valid final ticket state. Never design a flow that forces help on anyone.
@@ -49,7 +52,7 @@ Dispatch rules (IMPORTANT, enforce server-side, cover each with a test)
 * Unclaimed reports lose one confidence level at 15 minutes and go stale at 30 unless confirmed. Stale tickets are not dispatched. A confirmation resets the clock.
 * Supply holds expire and release if the team drops out.
 * Reporters see only Received, Assigned, Resolved. No map, pin, volunteer identity or outcome detail, in the UI or the API response.
-* The report screen shows an emergency call button (112) before anything else is submitted.
+* The report screen shows an emergency call button (112) before anything else is submitted. On WhatsApp the first reply leads with 112 (a chat cannot show it before the first message).
 Architecture rules
 * Read architecture.md before changing the pipeline. If code and that file disagree, ask.
 * Start the workflow when the reporter submits, not on the S3 upload event.
@@ -64,6 +67,8 @@ Gotchas
 * Accept/Decline links open a confirm page that sends a POST. A GET must not change state, because link previews can trigger it.
 * S3 lifecycle expiry works in days, not hours, and deletion is not instant.
 * SNS SMS to India has sender registration rules, and sandbox accounts can text only verified numbers. Keep a mock notifier for development.
+* Amazon Connect cannot order Indian phone numbers. Use WhatsApp for voice intake.
+* WhatsApp free-form replies work only within 24 hours of the user's last message. A later update (Assigned, Resolved) needs a Meta-approved template.
 * Nova and other services may differ by region. Keep region and model ID in config.
 * Cedar: compute values such as hoursSinceCooked in code and pass them as context.
 * API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.

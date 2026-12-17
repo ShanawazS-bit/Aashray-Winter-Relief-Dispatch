@@ -50,7 +50,7 @@ export const ROUTES: Route[] = [
     handler: (d, r, [id]) => getStatus(d, id!, r.headers['x-status-token']),
   },
 
-  { group: 'donor', method: 'POST', pattern: /^\/donor\/register$/, handler: (d, r) => F.registerDonor(d, r.principal) },
+  { group: 'donor', method: 'POST', pattern: /^\/donor\/register$/, handler: (d, r) => F.registerDonor(d, r.principal, r.body) },
   { group: 'donor', method: 'GET', pattern: /^\/donor\/me$/, handler: (d, r) => F.getDonorMe(d, r.principal) },
   { group: 'donor', method: 'POST', pattern: /^\/donor\/listings\/upload$/, handler: (d, r) => F.requestListingUpload(d, r.principal, r.body) },
   { group: 'donor', method: 'POST', pattern: /^\/donor\/listings$/, handler: (d, r) => F.createListing(d, r.principal, r.body) },

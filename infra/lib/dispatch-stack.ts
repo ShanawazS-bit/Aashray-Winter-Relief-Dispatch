@@ -52,6 +52,11 @@ export interface DispatchStackProps extends StackProps {
   foodColdMaxC: number;
   /** Optional coordinator email for P0 and P2 alerts (SNS email; never SMS). Confirm the subscription by email. */
   alertEmail?: string;
+  /**
+   * WhatsApp front door (AWS End User Messaging Social). Link the WhatsApp Business Account in the
+   * console first (Meta's sign-up flow cannot be scripted), then put its ids here. Absent: nothing is created.
+   */
+  whatsapp?: { wabaId: string; phoneNumberId: string };
 }
 
 export class DispatchStack extends Stack {
@@ -133,6 +138,8 @@ export class DispatchStack extends Stack {
       partitionKey: { name: 'areaZone', type: ddb.AttributeType.STRING },
       sortKey: { name: 'volunteerId', type: ddb.AttributeType.STRING },
     });
+    // Sparse: only donors who linked a WhatsApp number carry phoneHash (a keyed hash, never the number).
+    volunteers.addGlobalSecondaryIndex({ indexName: 'byPhone', partitionKey: { name: 'phoneHash', type: ddb.AttributeType.STRING } });
     const events = new ddb.Table(this, 'Events', {
       ...tableDefaults,
       partitionKey: { name: 'ticketId', type: ddb.AttributeType.STRING },
@@ -165,7 +172,7 @@ export class DispatchStack extends Stack {
       removalPolicy: RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
       // Backstop only: code deletes raw images right after blur and everything on close. Expiry works in days and is not instant.
-      lifecycleRules: ['raw/', 'blurred/', 'dropoff/'].map((prefix) => ({ prefix, expiration: Duration.days(1) })),
+      lifecycleRules: ['raw/', 'blurred/', 'dropoff/', 'voice/', 'transcripts/'].map((prefix) => ({ prefix, expiration: Duration.days(1) })),
       cors: [{ allowedMethods: [s3.HttpMethods.POST], allowedOrigins: origins, allowedHeaders: ['*'], maxAge: 3000 }],
     });
 
@@ -346,25 +353,28 @@ export class DispatchStack extends Stack {
     // cross-Region (and global) inference: the profile, then the model only when reached through it.
     const profileArn = `arn:aws:bedrock:${this.region}:${this.account}:inference-profile/${props.bedrockModelId}`;
     const viaProfile = { StringEquals: { 'bedrock:InferenceProfileArn': profileArn } };
-    triageFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: [profileArn] }));
-    triageFn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ['bedrock:InvokeModel'],
-        resources: [`arn:aws:bedrock:*::foundation-model/${props.bedrockFoundationModel}`],
-        conditions: viaProfile,
-      }),
-    );
-    if (props.bedrockModelId.startsWith('global.')) {
-      // Global profiles also check a Region-less model ARN (aws:RequestedRegion is "unspecified").
-      triageFn.addToRolePolicy(
+    const grantBedrock = (f: lambda.Function) => {
+      f.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:InvokeModel'], resources: [profileArn] }));
+      f.addToRolePolicy(
         new iam.PolicyStatement({
           actions: ['bedrock:InvokeModel'],
-          resources: [`arn:aws:bedrock:::foundation-model/${props.bedrockFoundationModel}`],
+          resources: [`arn:aws:bedrock:*::foundation-model/${props.bedrockFoundationModel}`],
           conditions: viaProfile,
         }),
       );
-    }
-    if (guardrailArn) triageFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:ApplyGuardrail'], resources: [guardrailArn] }));
+      if (props.bedrockModelId.startsWith('global.')) {
+        // Global profiles also check a Region-less model ARN (aws:RequestedRegion is "unspecified").
+        f.addToRolePolicy(
+          new iam.PolicyStatement({
+            actions: ['bedrock:InvokeModel'],
+            resources: [`arn:aws:bedrock:::foundation-model/${props.bedrockFoundationModel}`],
+            conditions: viaProfile,
+          }),
+        );
+      }
+      if (guardrailArn) f.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:ApplyGuardrail'], resources: [guardrailArn] }));
+    };
+    grantBedrock(triageFn);
 
     // ---------- Workflow (Standard: waitForTaskToken is not supported on Express) ----------
     const payload = (extra: Record<string, unknown> = {}) => sfn.TaskInput.fromObject({ ticketId: sfn.JsonPath.stringAt('$.ticketId'), ...extra });
@@ -437,6 +447,72 @@ export class DispatchStack extends Stack {
       f.addEnvironment('P2_TOPIC_ARN', p2.topicArn);
       p0.grantPublish(f);
       p2.grantPublish(f);
+    }
+
+    // ---------- WhatsApp front door: citizens report, donors list food by voice note ----------
+    // Inbound messages: End User Messaging Social -> SNS (own key) -> one Lambda. Replies go back the same way.
+    let whatsappFn: NodejsFunction | undefined;
+    if (props.whatsapp) {
+      const { wabaId, phoneNumberId } = props.whatsapp;
+      const fromService = (service: string) =>
+        new iam.ServicePrincipal(service, { conditions: { StringEquals: { 'aws:SourceAccount': this.account } } });
+      const waKey = new kms.Key(this, 'WhatsAppKey', { enableKeyRotation: true, description: 'Inbound WhatsApp events', removalPolicy: RemovalPolicy.DESTROY });
+      waKey.grant(fromService('social-messaging.amazonaws.com'), 'kms:GenerateDataKey*', 'kms:Decrypt');
+      const inbound = new sns.Topic(this, 'WhatsAppInbound', { displayName: 'WRD inbound WhatsApp', masterKey: waKey });
+      inbound.addToResourcePolicy(new iam.PolicyStatement({ actions: ['sns:Publish'], principals: [fromService('social-messaging.amazonaws.com')], resources: [inbound.topicArn] }));
+
+      whatsappFn = fn('WhatsApp', 'whatsapp.ts', 'handler', {
+        timeout: Duration.seconds(90), // includes waiting for a ~15 s voice note to transcribe
+        environment: {
+          PEPPER_SECRET_ARN: pepper.secretArn,
+          BEDROCK_MODEL_ID: modelParam.stringValue,
+          ...guardrailEnv,
+          KMS_KEY_ARN: key.keyArn,
+          WA_PHONE_NUMBER_ID: phoneNumberId,
+          STATE_MACHINE_ARN: machine.stateMachineArn,
+          P0_TOPIC_ARN: p0.topicArn,
+          P2_TOPIC_ARN: p2.topicArn,
+        },
+      });
+      inbound.addSubscription(new snsSubs.LambdaSubscription(whatsappFn));
+      tickets.grantReadWriteData(whatsappFn); // reports, food runs, chat sessions (CHAT#)
+      events.grantWriteData(whatsappFn);
+      volunteers.grantReadData(whatsappFn); // byPhone lookup and approval check only
+      pepper.grantRead(whatsappFn);
+      machine.grantStartExecution(whatsappFn);
+      p0.grantPublish(whatsappFn);
+      p2.grantPublish(whatsappFn);
+      grantBedrock(whatsappFn);
+      key.grantEncryptDecrypt(whatsappFn);
+      // Media lands in raw/ (photos, read only by blur) and voice/; Transcribe reads voice/ and writes
+      // transcripts/ with this function's permissions. It never reads raw/.
+      whatsappFn.addToRolePolicy(s3Policy(['s3:PutObject', 's3:DeleteObject'], ['raw/', 'voice/', 'transcripts/']));
+      whatsappFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['voice/', 'transcripts/']));
+      whatsappFn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['transcribe:StartTranscriptionJob', 'transcribe:GetTranscriptionJob', 'transcribe:DeleteTranscriptionJob'],
+          resources: [`arn:aws:transcribe:${this.region}:${this.account}:transcription-job/wa-*`],
+        }),
+      );
+      const phoneArn = `arn:aws:social-messaging:${this.region}:${this.account}:phone-number-id/${phoneNumberId.replace(/^phone-number-id-/, '')}`;
+      whatsappFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['social-messaging:SendWhatsAppMessage', 'social-messaging:GetWhatsAppMessageMedia'], resources: [phoneArn] }));
+
+      // Point the linked WABA's events at the topic (one destination per WABA). Removed on delete.
+      const wabaArn = `arn:aws:social-messaging:${this.region}:${this.account}:waba/${wabaId.replace(/^waba-/, '')}`;
+      const destination = (arns: string[]) => ({
+        service: 'SocialMessaging',
+        action: 'putWhatsAppBusinessAccountEventDestinations',
+        parameters: { id: wabaId, eventDestinations: arns.map((eventDestinationArn) => ({ eventDestinationArn })) },
+        physicalResourceId: cr.PhysicalResourceId.of(`${wabaId}-events`),
+      });
+      new cr.AwsCustomResource(this, 'WhatsAppEventDestination', {
+        onCreate: destination([inbound.topicArn]),
+        onUpdate: destination([inbound.topicArn]),
+        onDelete: destination([]),
+        policy: cr.AwsCustomResourcePolicy.fromStatements([
+          new iam.PolicyStatement({ actions: ['social-messaging:PutWhatsAppBusinessAccountEventDestinations'], resources: [wabaArn] }),
+        ]),
+      });
     }
 
     // ---------- One-off timers (EventBridge Scheduler): dispatch wave 2, 20-minute no-movement ----------
@@ -578,6 +654,7 @@ export class DispatchStack extends Stack {
       );
     alarm('WorkflowFailures', machine.metricFailed({ period: Duration.minutes(5) }));
     for (const [id, f] of Object.entries({ blurFn, triageFn, publicFn, volunteerFn })) alarm(`${id}Errors`, f.metricErrors({ period: Duration.minutes(5) }));
+    if (whatsappFn) alarm('whatsappFnErrors', whatsappFn.metricErrors({ period: Duration.minutes(5) }));
 
     // ---------- Maps (Amazon Location, rendered with MapLibre). Map tiles only; ticket pins come from the authenticated coordinator API. ----------
     const mapKey = new location.CfnAPIKey(this, 'MapKey', {

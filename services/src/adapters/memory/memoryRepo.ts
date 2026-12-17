@@ -3,6 +3,7 @@ import type { SupplyItem } from '../../lib/match.js';
 import { ZONE_PRECISION } from '../../lib/geo.js';
 import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
 import type {
+  ChatSession,
   CreateResult,
   ReportRecord,
   Repo,
@@ -27,6 +28,7 @@ export class MemoryRepo implements Repo {
   holds = new Map<string, { itemId: string; quantity: number; expiresAt: number }>();
   volunteers = new Map<string, Volunteer>();
   events: TicketEvent[] = [];
+  chats = new Map<string, ChatSession>();
 
   async getReport(reportId: string) {
     const r = this.reports.get(reportId);
@@ -273,5 +275,27 @@ export class MemoryRepo implements Repo {
 
   async listEvents(ticketId: string) {
     return this.events.filter((e) => e.ticketId === ticketId).map(clone);
+  }
+
+  async getChat(senderHash: string) {
+    const c = this.chats.get(senderHash);
+    return c && clone(c);
+  }
+
+  async putChat(s: ChatSession, expectedVersion: number | undefined) {
+    if (this.chats.get(s.senderHash)?.version !== expectedVersion) return false;
+    this.chats.set(s.senderHash, clone({ ...s, version: (expectedVersion ?? 0) + 1 }));
+    return true;
+  }
+
+  async findDonorsByPhoneHash(phoneHash: string) {
+    return [...this.volunteers.values()].filter((v) => v.phoneHash === phoneHash).map(clone);
+  }
+
+  async setDonorPhone(id: string, phoneHash: string) {
+    const v = this.volunteers.get(id);
+    if (!v || v.kind !== 'donor' || (v.phoneHash !== undefined && v.phoneHash !== phoneHash)) return false;
+    v.phoneHash = phoneHash;
+    return true;
   }
 }
