@@ -1,0 +1,13 @@
+node_modules
+dist
+dev-dist
+cdk.out
+*.log
+.env
+web/.env.local
+coverage/
+.dynamodb-local/
+cdk-outputs.json
+web-dist.zip
+web/.env.production.local
+.claude/settings.local.json
