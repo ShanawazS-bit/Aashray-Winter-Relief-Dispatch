@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { log } from '../../lib/log.js';
 import { StepError } from '../../core/errors.js';
 import { awaitAcceptStep, blurStep, escalateStep, matchStep, triageStep } from '../../core/pipeline.js';
-import type { Box, Deps, Detector, ImageStore, ListingModel, Messenger, Notifier, TimerPayload, Timers, Transcriber, TriageModel, Workflow } from '../../core/ports.js';
+import type { Box, Deps, Detector, ImageStore, ListingModel, Messenger, Notifier, TimerPayload, Timers, Transcriber, Workflow } from '../../core/ports.js';
 
 /** In-memory image store. Local "presigned" URLs point at the dev server. */
 export class MemoryImageStore implements ImageStore {
@@ -51,30 +51,6 @@ export class FakeDetector implements Detector {
 export class DevDetector implements Detector {
   async detect() {
     return { faces: [], people: [{ left: 0.05, top: 0.05, width: 0.9, height: 0.9 }] };
-  }
-}
-
-/** Test/dev model: returns canned text. */
-export class FakeTriageModel implements TriageModel {
-  constructor(
-    public text = JSON.stringify({
-      headcount: 1,
-      observations: {
-        appearsUnresponsive: false,
-        visibleInjury: false,
-        noWarmCoverings: true,
-        elderlyPresent: false,
-        possibleMinor: false,
-        traffickingIndicators: false,
-      },
-      landmarks: ['DEV MODE: fake triage', 'bus stop'],
-      imageUsable: true,
-    }),
-    public fail = false,
-  ) {}
-  async extract() {
-    if (this.fail) throw new Error('model down');
-    return this.text;
   }
 }
 

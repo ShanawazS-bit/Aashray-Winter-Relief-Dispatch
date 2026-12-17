@@ -3,7 +3,7 @@ import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-sec
 import type { Deps, Messenger, Timers, Transcriber, Workflow } from '../../core/ports.js';
 import { BedrockListingModel, SocialMessenger, TranscribeTranscriber } from './whatsapp.js';
 import { CloudApiMessenger, cloudApiSecret } from './whatsappCloud.js';
-import { BedrockTriageModel, LogNotifier, RekognitionDetector, S3ImageStore, SfnWorkflow } from './services.js';
+import { LogNotifier, RekognitionDetector, S3ImageStore, SfnWorkflow } from './services.js';
 import { AvpSupplyPolicy } from './avpPolicy.js';
 import { DynamoRepo } from './dynamoRepo.js';
 import { LocationRouteRanker } from './locationRoutes.js';
@@ -59,7 +59,6 @@ export function awsDeps(): Promise<Deps> {
       }),
       images,
       detector: new RekognitionDetector(),
-      triageModel: new BedrockTriageModel(env('BEDROCK_MODEL_ID'), guardrail),
       workflow: env('STATE_MACHINE_ARN') ? new SfnWorkflow(env('STATE_MACHINE_ARN')) : noWorkflow,
       notifier: new LogNotifier({ P0: env('P0_TOPIC_ARN') || undefined, P2: env('P2_TOPIC_ARN') || undefined }),
       // Only the match function gets POLICY_STORE_ID (and IAM for it); elsewhere a call fails loudly.

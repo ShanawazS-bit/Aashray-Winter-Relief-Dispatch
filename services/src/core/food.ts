@@ -137,13 +137,18 @@ export async function listDonorListings(deps: Deps, p: Principal | undefined) {
   return (await deps.repo.listDonorListings(donor.volunteerId, DONOR_LIST_LIMIT)).map((t) => {
     const state = toReporterState(t.status);
     const notSent = t.status === 'escalated' || (state === 'Received' && t.food !== undefined && now >= t.food.safeUntil);
+    // Proof (from Aashray v3): the meal point's one-time code closed it. Only the fact and time, never the place.
+    const delivered = t.closeReason === 'HANDOFF_CONFIRMED';
     return {
       listingId: t.ticketId,
       packaging: t.food?.packaging,
       portions: t.food?.portions,
       createdAt: t.createdAt,
       state,
-      message: notSent
+      deliveredAt: delivered ? t.updatedAt : null,
+      message: delivered
+        ? 'Delivered. The meal point confirmed it received the food with its one-time code.'
+        : notSent
         ? 'A coordinator is looking at this listing. Keep the food safe or discard it if it passes its limit.'
         : state === 'Received'
           ? 'Looking for a volunteer and a place that can serve it.'

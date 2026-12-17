@@ -62,6 +62,15 @@ describe('offline report queue', () => {
     expect(await R.isPending('r1')).toBe(false);
   });
 
+  it('sends the reporter taps with the report (they survive the offline queue)', async () => {
+    nav.onLine = false;
+    const taps = { peopleCount: 3, elderly: true, noCover: true, wetClothes: false, unresponsive: false, landmark: 'bus stand gate' };
+    await R.queueReport({ ...sample(), taps });
+    nav.onLine = true;
+    await R.flushQueue();
+    expect(calls[1]!.body).toMatchObject({ reportId: 'r1', taps });
+  });
+
   it('offline: keeps the report in IndexedDB and sends nothing, then sends when back online', async () => {
     nav.onLine = false;
     await R.queueReport(sample());

@@ -4,7 +4,7 @@ import { rankSupply } from '../lib/match.js';
 import { rankByTravel } from '../lib/routes.js';
 import { isNightRun } from '../lib/nightRule.js';
 import type { TicketState } from '../lib/states.js';
-import { decideRoute, parseModelJson, priorityScore, validateTriage } from '../lib/triage.js';
+import { decideRoute, priorityScore, tapsTriage } from '../lib/triage.js';
 import { sendWave } from './dispatch.js';
 import { StepError } from './errors.js';
 import { ticketFreshness } from './fresh.js';
@@ -113,8 +113,10 @@ export async function blurStep(deps: Deps, ticketId: string): Promise<StepResult
   );
   if (!updated) throw new StepError('CONCURRENT_UPDATE');
 
-  if (result.fullFrame) {
-    // Nothing detected: we cannot tell a miss from an empty scene. Whole frame was pixelated; a human decides.
+  if (result.fullFrame && !t.taps) {
+    // Nothing detected and no taps: we cannot tell a miss from an empty scene. Whole frame was
+    // pixelated; a human decides. With taps the reporter counted the people, and a photo of the
+    // surroundings with nobody in shot is what we ask for ("not faces").
     await escalate(deps, ticketId, 'NO_PERSON_DETECTED', 'P2', ['received']);
     return { next: 'stop' };
   }
@@ -122,8 +124,8 @@ export async function blurStep(deps: Deps, ticketId: string): Promise<StepResult
 }
 
 /**
- * Step 2. Bedrock sees only the blurred image and only extracts. Output is validated
- * against the schema and clamped. Code decides the route. Invalid output goes to a coordinator.
+ * Step 2. Deterministic triage from the reporter's taps (no model reads the photo).
+ * Code decides the route; a report without taps (WhatsApp) starts at medium confidence.
  */
 export async function triageStep(deps: Deps, ticketId: string): Promise<StepResult> {
   const t = await mustGet(deps, ticketId);
@@ -131,20 +133,8 @@ export async function triageStep(deps: Deps, ticketId: string): Promise<StepResu
   if (!t.blurredImageKey) throw new StepError('NO_BLURRED_IMAGE');
   if (t.food) return foodCheckStep(deps, t);
 
-  let text: string;
-  try {
-    text = await deps.triageModel.extract(await deps.images.get(t.blurredImageKey));
-  } catch {
-    throw new StepError('TRIAGE_UNAVAILABLE');
-  }
-
-  const clean = validateTriage(parseModelJson(text));
-  if (!clean) {
-    await escalate(deps, ticketId, 'TRIAGE_INVALID', 'P2', ['received']);
-    return { next: 'stop' };
-  }
-
-  const route = decideRoute(clean, t.reporterFlaggedChild || t.safeguarding);
+  const clean = tapsTriage(t.taps);
+  const route = decideRoute(clean, t.reporterFlaggedChild || t.safeguarding, !!t.taps);
   if (route.kind === 'coordinator') {
     await escalate(deps, ticketId, route.reason, route.queue, ['received'], {
       triage: clean,

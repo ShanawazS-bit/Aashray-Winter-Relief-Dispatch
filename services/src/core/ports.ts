@@ -5,7 +5,7 @@ import type { SupplyItem, SupplyType } from '../lib/match.js';
 import type { TicketState } from '../lib/states.js';
 import type { RouteRanker } from '../lib/routes.js';
 import type { SupplyPolicy } from '../lib/supplyPolicy.js';
-import type { CleanTriage } from '../lib/triage.js';
+import type { CleanTriage, ReportTaps } from '../lib/triage.js';
 import type { VoiceDraft } from '../lib/voice.js';
 
 export interface SupplyHoldRef {
@@ -37,6 +37,8 @@ export interface Ticket {
   blurredImageKey?: string;
   blurDetections?: number;
   triage?: CleanTriage;
+  /** The reporter's answers, as given (validated at intake). */
+  taps?: ReportTaps;
   urgency?: 1 | 2 | 3;
   baseConfidence: Confidence;
   capturedAt: number;
@@ -269,11 +271,6 @@ export interface ImageStore {
   presignView(key: string): Promise<string>;
 }
 
-export interface TriageModel {
-  /** Returns raw model text. Validation happens in code. */
-  extract(blurredJpeg: Uint8Array): Promise<string>;
-}
-
 /** WhatsApp through AWS End User Messaging Social. */
 export interface Messenger {
   /** Free-form reply; only valid inside WhatsApp's 24-hour window after the user's message. */
@@ -328,7 +325,6 @@ export interface Deps {
   repo: Repo;
   images: ImageStore;
   detector: Detector;
-  triageModel: TriageModel;
   workflow: Workflow;
   notifier: Notifier;
   /** Cedar: which supply a ticket may be allocated (Verified Permissions on AWS). */

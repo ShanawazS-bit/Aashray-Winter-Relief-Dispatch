@@ -111,11 +111,13 @@ describe('infrastructure rules', () => {
   it('keeps model ID in SSM config', () => {
     t.hasResourceProperties('AWS::SSM::Parameter', { Name: '/wrd/bedrock/model-id', Value: 'global.amazon.nova-2-lite-v1:0' });
 
-    // Triage and WhatsApp (voice-note extraction) may call the model only through the configured inference profile.
+    // Only WhatsApp voice-note extraction calls the model, and only through the configured inference profile.
     const policies = JSON.stringify(t.findResources('AWS::IAM::Policy'));
     expect(policies).toContain('inference-profile/global.amazon.nova-2-lite-v1:0');
     expect(policies).toContain('arn:aws:bedrock:::foundation-model/amazon.nova-2-lite-v1:0');
-    expect(policies.match(/bedrock:InferenceProfileArn/g)?.length).toBe(4); // 2 conditions x 2 functions
+    expect(policies.match(/bedrock:InferenceProfileArn/g)?.length).toBe(2); // 2 conditions x 1 function (WhatsApp)
+    const triage = JSON.stringify(Object.entries(t.findResources('AWS::IAM::Policy')).find(([id]) => id.startsWith('TriageStep'))![1]);
+    expect(triage).not.toMatch(/bedrock:|s3:GetObject/); // triage is rules over taps (kms only for the encrypted tables)
 
     // Self sign-ups join the volunteer group through a post-confirmation trigger, which may only add to groups.
     t.hasResourceProperties('AWS::Cognito::UserPool', { LambdaConfig: { PostConfirmation: Match.anyValue() } });

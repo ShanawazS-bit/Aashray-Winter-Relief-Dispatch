@@ -5,8 +5,8 @@ import { GetSecretValueCommand, SecretsManagerClient } from '@aws-sdk/client-sec
 import { ExecutionAlreadyExists, SendTaskSuccessCommand, SFNClient, StartExecutionCommand } from '@aws-sdk/client-sfn';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BedrockTriageModel, LogNotifier, RekognitionDetector, S3ImageStore, SfnWorkflow } from '../src/adapters/aws/services.js';
-import { TRIAGE_PROMPT } from '../src/lib/triage.js';
+import { LogNotifier, RekognitionDetector, S3ImageStore, SfnWorkflow } from '../src/adapters/aws/services.js';
+import { BedrockListingModel } from '../src/adapters/aws/whatsapp.js';
 
 const opts = { region: 'ap-south-1', credentials: { accessKeyId: 'AKIDTEST', secretAccessKey: 'test-secret' } };
 const s3m = mockClient(S3Client);
@@ -82,22 +82,22 @@ describe('RekognitionDetector', () => {
   });
 });
 
-describe('BedrockTriageModel', () => {
-  it('sends the blurred image with the triage prompt at temperature 0 and joins the text output', async () => {
+describe('BedrockListingModel (WhatsApp voice notes only)', () => {
+  it('sends the transcript as untrusted data at temperature 0 and joins the text output', async () => {
     brm.on(ConverseCommand).resolves({ stopReason: 'end_turn', output: { message: { role: 'assistant', content: [{ text: '{"a":' }, { text: '1}' }] } } });
-    const out = await new BedrockTriageModel('global.amazon.nova-2-lite-v1:0', undefined, new BedrockRuntimeClient(opts)).extract(new Uint8Array([7]));
+    const out = await new BedrockListingModel('global.amazon.nova-2-lite-v1:0', undefined, new BedrockRuntimeClient(opts)).extract('forty meals', ['[FAKE] Ratu Road kitchen']);
     expect(out).toBe('{"a":1}');
     const input = brm.commandCalls(ConverseCommand)[0]!.args[0].input;
     expect(input.modelId).toBe('global.amazon.nova-2-lite-v1:0');
-    expect(input.inferenceConfig).toEqual({ maxTokens: 400, temperature: 0 });
+    expect(input.inferenceConfig).toEqual({ maxTokens: 300, temperature: 0 });
     expect(input.guardrailConfig).toBeUndefined();
-    expect(input.messages![0]!.content![1]).toEqual({ text: TRIAGE_PROMPT });
+    expect(JSON.stringify(input.messages)).toContain('untrusted');
   });
 
   it('applies the guardrail when configured and returns empty output if it intervenes', async () => {
     brm.on(ConverseCommand).resolves({ stopReason: 'guardrail_intervened', output: { message: { role: 'assistant', content: [{ text: 'blocked' }] } } });
-    const m = new BedrockTriageModel('m', { id: 'g1', version: '2' }, new BedrockRuntimeClient(opts));
-    expect(await m.extract(new Uint8Array())).toBe('');
+    const m = new BedrockListingModel('m', { id: 'g1', version: '2' }, new BedrockRuntimeClient(opts));
+    expect(await m.extract('x', [])).toBe('');
     expect(brm.commandCalls(ConverseCommand)[0]!.args[0].input.guardrailConfig).toEqual({ guardrailIdentifier: 'g1', guardrailVersion: '2' });
   });
 });

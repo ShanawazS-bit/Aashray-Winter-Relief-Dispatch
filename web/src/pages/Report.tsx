@@ -2,26 +2,31 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { CHILDLINE, EMERGENCY } from '../lib/config';
 import { isFreshCapture, prepareImage } from '../lib/image';
-import { myReports, queueReport, serverNow, syncServerTime } from '../lib/reports';
+import { LangToggle, useT } from '../lib/i18n';
+import { myReports, queueReport, serverNow, syncServerTime, type Taps } from '../lib/reports';
 
 type Geo = { lat: number; lng: number } | null;
 
 export function EmergencyBanner() {
+  const t = useT();
   return (
     <a className="emergency" href={`tel:${EMERGENCY}`}>
-      <span className="big">Call {EMERGENCY}</span>
-      <span>If someone is unresponsive, injured or in danger, call now. This app is not an emergency service.</span>
+      <span className="big">{t('Call')} {EMERGENCY}</span>
+      <span>{t('If someone is unresponsive, injured or in danger, call now. This app is not an emergency service.')}</span>
     </a>
   );
 }
 
 export default function Report() {
   const nav = useNavigate();
+  const t = useT();
   const fileRef = useRef<HTMLInputElement>(null);
   const [photo, setPhoto] = useState<{ blob: Blob; url: string; capturedAt: number } | null>(null);
   const [geo, setGeo] = useState<Geo>(null);
   const [geoError, setGeoError] = useState('');
   const [child, setChild] = useState(false);
+  const [taps, setTaps] = useState<Taps>({ peopleCount: 1, elderly: false, noCover: false, wetClothes: false, unresponsive: false, landmark: '' });
+  const tap = (k: 'elderly' | 'noCover' | 'wetClothes' | 'unresponsive') => (e: React.ChangeEvent<HTMLInputElement>) => setTaps({ ...taps, [k]: e.target.checked });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const reportId = useRef(crypto.randomUUID());
@@ -60,7 +65,7 @@ export default function Report() {
   async function submit() {
     if (!photo || !geo) return;
     setBusy(true);
-    const id = await queueReport({ reportId: reportId.current, photo: photo.blob, lat: geo.lat, lng: geo.lng, capturedAt: photo.capturedAt, childConcern: child });
+    const id = await queueReport({ reportId: reportId.current, photo: photo.blob, lat: geo.lat, lng: geo.lng, capturedAt: photo.capturedAt, childConcern: child, taps: { ...taps, landmark: taps.landmark?.trim() || undefined } });
     nav(`/status/${id}`);
   }
 
@@ -69,61 +74,83 @@ export default function Report() {
   return (
     <main className="page">
       <EmergencyBanner />
-      <h1>Someone sleeping out in the cold?</h1>
-      <p className="lead">Send a photo and your location. Volunteers nearby can bring a blanket or a shelter bed. Faces are blurred before anyone sees the photo.</p>
+      <LangToggle />
+      <h1>{t('Someone sleeping out in the cold?')}</h1>
+      <p className="lead">{t('Send a photo and your location. Volunteers nearby can bring a blanket or a shelter bed. Faces are blurred before anyone sees the photo.')}</p>
 
       <section className="card">
-        <h2>1. Photo</h2>
+        <h2>{t('1. Photo')}</h2>
         <input ref={fileRef} type="file" accept="image/*" capture="environment" onChange={onPhoto} hidden />
         {photo ? (
           <>
-            <img className="preview" src={photo.url} alt="Your photo (only a blurred copy is ever shown to anyone)" />
-            <button className="secondary" onClick={() => fileRef.current?.click()}>Retake</button>
+            <img className="preview" src={photo.url} alt={t('Your photo (only a blurred copy is ever shown to anyone)')} />
+            <button className="secondary" onClick={() => fileRef.current?.click()}>{t('Retake')}</button>
           </>
         ) : (
-          <button className="primary" onClick={() => fileRef.current?.click()}>Take photo</button>
+          <button className="primary" onClick={() => fileRef.current?.click()}>{t('Take photo')}</button>
         )}
-        <p className="hint">Please keep your distance and ask before photographing if the person is awake.</p>
+        <p className="hint">{t('Photograph the surroundings or blankets, not faces. Keep your distance and ask first if the person is awake.')}</p>
       </section>
 
       <section className="card">
-        <h2>2. Location</h2>
-        {geo ? <p className="ok">Location captured.</p> : <button className="secondary" onClick={locate}>Use my location</button>}
-        {geoError && <p className="error">{geoError}</p>}
+        <h2>{t('2. Location')}</h2>
+        {geo ? <p className="ok">{t('Location captured.')}</p> : <button className="secondary" onClick={locate}>{t('Use my location')}</button>}
+        {geoError && <p className="error">{t(geoError)}</p>}
+      </section>
+
+      <section className="card">
+        <h2>{t('3. What you can see')}</h2>
+        <div className="stepper" role="group" aria-labelledby="people-count">
+          <span id="people-count">{t('How many people?')}</span>
+          <span className="row">
+            <button type="button" className="secondary" aria-label={t('One fewer person')} disabled={taps.peopleCount <= 1} onClick={() => setTaps({ ...taps, peopleCount: taps.peopleCount - 1 })}>−</button>
+            <output aria-live="polite">{taps.peopleCount}</output>
+            <button type="button" className="secondary" aria-label={t('One more person')} disabled={taps.peopleCount >= 20} onClick={() => setTaps({ ...taps, peopleCount: taps.peopleCount + 1 })}>+</button>
+          </span>
+        </div>
+        <label className="check"><input type="checkbox" checked={taps.noCover} onChange={tap('noCover')} /><span>{t('No blanket or warm cover')}</span></label>
+        <label className="check"><input type="checkbox" checked={taps.wetClothes} onChange={tap('wetClothes')} /><span>{t('Wet clothes')}</span></label>
+        <label className="check"><input type="checkbox" checked={taps.elderly} onChange={tap('elderly')} /><span>{t('An elderly person')}</span></label>
+        <label className="check"><input type="checkbox" checked={taps.unresponsive} onChange={tap('unresponsive')} /><span>{t('Not responding, or injured')}</span></label>
+        {taps.unresponsive && <p className="warn">{t('Call now:')} <a href={`tel:${EMERGENCY}`}>{EMERGENCY}</a>. {t('A coordinator also sees this at once.')}</p>}
+        <label>
+          <span>{t('Landmark (optional)')}</span>
+          <input type="text" maxLength={120} value={taps.landmark} placeholder={t('Near the bus stand gate')} onChange={(e) => setTaps({ ...taps, landmark: e.target.value })} />
+        </label>
       </section>
 
       <section className="card">
         <label className="check">
           <input type="checkbox" checked={child} onChange={(e) => setChild(e.target.checked)} />
-          <span>A child may be involved, or something feels wrong (for example, someone being controlled)</span>
+          <span>{t('A child may be involved, or something feels wrong (for example, someone being controlled)')}</span>
         </label>
         {child && (
           <p className="warn">
-            This goes straight to a coordinator, not to volunteers. You can also call Childline <a href={`tel:${CHILDLINE}`}>{CHILDLINE}</a> or <a href={`tel:${EMERGENCY}`}>{EMERGENCY}</a>.
+            {t('This goes straight to a coordinator, not to volunteers. You can also call:')} {t('Childline')} <a href={`tel:${CHILDLINE}`}>{CHILDLINE}</a> {t('or')} <a href={`tel:${EMERGENCY}`}>{EMERGENCY}</a>.
           </p>
         )}
       </section>
 
-      {error && <p className="error">{error}</p>}
+      {error && <p className="error">{t(error)}</p>}
       <button className="primary wide" disabled={!photo || !geo || busy} onClick={submit}>
-        {busy ? 'Sending…' : 'Send report'}
+        {t(busy ? 'Sending…' : 'Send report')}
       </button>
-      <p className="hint">You will only see whether help is on the way. Nobody can use this app to find where a person is.</p>
+      <p className="hint">{t('You will only see whether help is on the way. Nobody can use this app to find where a person is.')}</p>
 
       {recent.length > 0 && (
         <section className="card">
-          <h2>Your recent reports</h2>
+          <h2>{t('Your recent reports')}</h2>
           <ul className="plain">
             {recent.map((r) => (
               <li key={r.reportId}>
-                <Link to={`/status/${r.reportId}`}>Report from {new Date(r.createdAt).toLocaleTimeString()}</Link>
+                <Link to={`/status/${r.reportId}`}>{t('Report from')} {new Date(r.createdAt).toLocaleTimeString()}</Link>
               </li>
             ))}
           </ul>
         </section>
       )}
       <footer className="foot">
-        <Link to="/staff">Volunteer, coordinator or shelter staff? Sign in</Link>
+        <Link to="/staff">{t('Volunteer, coordinator or shelter staff? Sign in')}</Link>
       </footer>
     </main>
   );

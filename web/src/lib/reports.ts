@@ -17,6 +17,17 @@ export interface PendingReport {
   lng: number;
   capturedAt: number;
   childConcern: boolean;
+  /** The reporter's answers; the server turns them into urgency with fixed rules. */
+  taps?: Taps;
+}
+
+export interface Taps {
+  peopleCount: number;
+  elderly: boolean;
+  noCover: boolean;
+  wetClothes: boolean;
+  unresponsive: boolean;
+  landmark?: string;
 }
 
 export interface MyReport {
@@ -63,7 +74,7 @@ async function doFlush() {
       try {
         const { upload } = await api<{ upload: { url: string; fields: Record<string, string> } }>('POST', '/reports/upload', { reportId: id }, { auth: false });
         await presignedPost(upload, r.photo);
-        await api('POST', '/reports', { reportId: id, statusToken: r.statusToken, lat: r.lat, lng: r.lng, capturedAt: r.capturedAt, childConcern: r.childConcern }, { auth: false });
+        await api('POST', '/reports', { reportId: id, statusToken: r.statusToken, lat: r.lat, lng: r.lng, capturedAt: r.capturedAt, childConcern: r.childConcern, ...(r.taps && { taps: r.taps }) }, { auth: false });
         await del(id, store);
       } catch (e) {
         // Client errors will never succeed on retry: drop them. Network/5xx: keep for later.

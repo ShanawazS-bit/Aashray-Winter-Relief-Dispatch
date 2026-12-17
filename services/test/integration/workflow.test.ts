@@ -198,11 +198,11 @@ beforeEach(() => {
 
 const call = (method: string, path: string, body: Record<string, unknown> = {}, principal?: Principal) => route(deps, { method, path, body, principal, headers: {} });
 
-async function report(opts: { childConcern?: boolean } = {}) {
+async function report(opts: { childConcern?: boolean; taps?: Record<string, unknown> } = {}) {
   const reportId = randomUUID();
   await call('POST', '/reports/upload', { reportId });
   await deps.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
-  await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now(), childConcern: opts.childConcern ?? false });
+  await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now(), childConcern: opts.childConcern ?? false, ...(opts.taps && { taps: opts.taps }) });
   await wf.parked;
   return reportId;
 }
@@ -266,16 +266,10 @@ describe('running the deployed definition against the real step handlers', () =>
     expect((await call('POST', `/volunteer/tickets/${id}/accept`, {}, vol('vol-fake-asha'))).status).toBe(409);
   });
 
-  it('model unavailable: the thrown StepError name reaches Escalate as the reason', async () => {
-    deps.triageModel.fail = true;
-    const id = await report();
-    expect(await wf.lastRun).toBe('Escalated');
-    expect(await deps.repo.getTicket(id)).toMatchObject({ status: 'escalated', escalationReason: 'TRIAGE_UNAVAILABLE' });
-  });
-
-  it('blur failure stops before triage: Bedrock never sees an unblurred image', async () => {
+  it('blur failure stops before triage; the thrown StepError name reaches Escalate as the reason', async () => {
     deps.detector.fail = true;
     const id = await report();
+    expect(await wf.lastRun).toBe('Escalated');
     expect(wf.visited).not.toContain('Triage');
     expect(await deps.repo.getTicket(id)).toMatchObject({ status: 'escalated', escalationReason: 'BLUR_FAILED' });
   });
@@ -289,10 +283,10 @@ describe('running the deployed definition against the real step handlers', () =>
   });
 
   it('coordinator requeue resumes at Match (no second blur or triage)', async () => {
-    deps.triageModel.fail = true;
+    deps.detector.fail = true;
     const id = await report();
     await wf.lastRun;
-    deps.triageModel.fail = false;
+    deps.detector.fail = false;
     wf.visited = [];
     expect((await call('POST', `/coordinator/tickets/${id}/requeue`, { headcount: 2, urgency: 2 }, COORD)).status).toBe(200);
     await wf.parked;
@@ -301,10 +295,10 @@ describe('running the deployed definition against the real step handlers', () =>
 });
 
 describe('LocalWorkflow (used by dev and the other tests) agrees with the deployed definition', () => {
-  const scenarios: [string, (d: MemoryDeps) => void, { childConcern?: boolean }][] = [
+  const scenarios: [string, (d: MemoryDeps) => void, { childConcern?: boolean; taps?: Record<string, unknown> }][] = [
     ['happy path', () => {}, {}],
-    ['model unavailable', (d) => (d.triageModel.fail = true), {}],
-    ['invalid model output', (d) => (d.triageModel.text = '{"headcount":2}'), {}],
+    ['tapped: not responding', () => {}, { taps: { peopleCount: 1, unresponsive: true } }],
+    ['tapped: no cover, wet, elderly', () => {}, { taps: { peopleCount: 3, noCover: true, wetClothes: true, elderly: true } }],
     ['blur failure', (d) => (d.detector.fail = true), {}],
     ['child flagged', () => {}, { childConcern: true }],
     ['no supply', (d) => d.repo.supply.clear(), {}],
@@ -330,7 +324,7 @@ describe('LocalWorkflow (used by dev and the other tests) agrees with the deploy
       const reportId = randomUUID();
       await call('POST', '/reports/upload', { reportId });
       await deps.images.put(`raw/${reportId}.jpg`, JPEG, 'image/jpeg');
-      await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now(), childConcern: opts.childConcern ?? false });
+      await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, capturedAt: clock.now(), childConcern: opts.childConcern ?? false, ...(opts.taps && { taps: opts.taps }) });
       await deps.workflow.lastRun;
       const viaLocal = await deps.repo.getTicket(reportId);
 

@@ -274,7 +274,8 @@ export class DispatchStack extends Stack {
 
     // Workflow steps
     const blurFn = fn('BlurStep', 'steps.ts', 'blur', { memorySize: 1536, timeout: Duration.seconds(60) });
-    const triageFn = fn('TriageStep', 'steps.ts', 'triage', { timeout: Duration.seconds(60), environment: { BEDROCK_MODEL_ID: modelParam.stringValue, ...guardrailEnv } });
+    // Triage is rules over the reporter's taps: no model, no image access.
+    const triageFn = fn('TriageStep', 'steps.ts', 'triage', { timeout: Duration.seconds(30) });
     // ---------- Cedar (Verified Permissions): which supply a ticket may be allocated ----------
     // The same files the local Cedar engine runs in dev and tests. STRICT: a policy that does not
     // match the schema fails the deploy instead of failing at 2 AM.
@@ -340,7 +341,6 @@ export class DispatchStack extends Stack {
     donorFn.addToRolePolicy(s3Policy(['s3:PutObject'], ['raw/'])); // presign the tray photo upload only: never reads it
     blurFn.addToRolePolicy(s3Policy(['s3:GetObject', 's3:DeleteObject'], ['raw/']));
     blurFn.addToRolePolicy(s3Policy(['s3:PutObject'], ['blurred/']));
-    triageFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['blurred/']));
     volunteerFn.addToRolePolicy(s3Policy(['s3:PutObject', 's3:GetObject', 's3:DeleteObject'], ['dropoff/']));
     volunteerFn.addToRolePolicy(s3Policy(['s3:GetObject'], ['blurred/']));
     volunteerFn.addToRolePolicy(s3Policy(['s3:DeleteObject'], ['blurred/', 'raw/']));
@@ -348,7 +348,7 @@ export class DispatchStack extends Stack {
     coordinatorFn.addToRolePolicy(s3Policy(['s3:DeleteObject'], ['blurred/', 'raw/', 'dropoff/']));
     for (const f of [publicFn, blurFn, volunteerFn]) key.grantEncryptDecrypt(f);
     key.grantEncrypt(donorFn);
-    for (const f of [triageFn, coordinatorFn]) key.grantDecrypt(f);
+    key.grantDecrypt(coordinatorFn);
 
     blurFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['rekognition:DetectFaces', 'rekognition:DetectLabels'], resources: ['*'] }));
     // Bedrock through one inference profile only. The three statements follow the AWS docs for
@@ -376,7 +376,6 @@ export class DispatchStack extends Stack {
       }
       if (guardrailArn) f.addToRolePolicy(new iam.PolicyStatement({ actions: ['bedrock:ApplyGuardrail'], resources: [guardrailArn] }));
     };
-    grantBedrock(triageFn);
 
     // ---------- Workflow (Standard: waitForTaskToken is not supported on Express) ----------
     const payload = (extra: Record<string, unknown> = {}) => sfn.TaskInput.fromObject({ ticketId: sfn.JsonPath.stringAt('$.ticketId'), ...extra });

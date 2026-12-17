@@ -3,6 +3,7 @@ import { COARSE_PRECISION, dedupeCells, geohash, isValidLatLng, ZONE_PRECISION }
 import { hashToken } from '../lib/handoffCode.js';
 import { log } from '../lib/log.js';
 import { reporterView, type ReporterView } from '../lib/states.js';
+import { parseTaps } from '../lib/triage.js';
 import { HttpError } from './errors.js';
 import { alertCoordinators } from './pipeline.js';
 import type { Deps, Ticket } from './ports.js';
@@ -45,6 +46,8 @@ export async function submitReport(deps: Deps, body: SubmitBody): Promise<{ repo
   const now = deps.clock.now();
   const capturedAt = clampCapturedAt(typeof body.capturedAt === 'number' ? body.capturedAt : undefined, now);
   const childConcern = body.childConcern === true;
+  const taps = parseTaps(body.taps);
+  if (taps === null) throw new HttpError(400, 'INVALID_TAPS');
 
   const existing = await deps.repo.getReport(reportId);
   if (existing) {
@@ -104,6 +107,7 @@ export async function submitReport(deps: Deps, body: SubmitBody): Promise<{ repo
       reporterFlaggedChild: childConcern,
       safeguarding: childConcern,
       dispatchAttempt: 0,
+      ...(taps && { taps }),
     };
     const res = await deps.repo.createTicketWithLocks(ticket, cells, LOCK_MS, {
       ticketId: reportId,

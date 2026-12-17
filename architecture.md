@@ -15,6 +15,11 @@ Step Functions (Standard)
              └yes────────────────┘
   any failure or timeout ─> Escalate (coordinator queue P0 or P2, plus an SNS alert)
 
+Triage      no model (decided 2026-12-17, from Aashray v3). The reporter taps people count, no
+            cover, wet clothes, elderly, not responding, landmark. Code: child flag -> P0
+            safeguarding; not responding -> P0 medical; urgency = 1 + (no cover, wet, elderly), max 3.
+            No taps (WhatsApp) -> 1 person, urgency 1, medium confidence. With taps, a photo with
+            nobody in shot (surroundings, not faces) is whole-frame blurred and still dispatched.
 Match       Cedar (Verified Permissions BatchIsAuthorized) decides which supply is allowed;
             Amazon Location CalculateRouteMatrix orders it by road time (straight line if it fails).
 AwaitAccept wave 1: the closest 5 free volunteers; an EventBridge Scheduler one-off timer sends
@@ -56,7 +61,7 @@ WhatsApp front door (AWS End User Messaging Social -> SNS, own KMS key -> WhatsA
 
 | Path | What |
 | --- | --- |
-| `services/src/lib/` | Pure rules: states and reporter mapping, night rule (with buddy pairs), freshness, geohash, triage schema, handoff codes, matching, Cedar request building (`supplyPolicy.ts`), travel ranking (`routes.ts`), bed shards (`shards.ts`). |
+| `services/src/lib/` | Pure rules: states and reporter mapping, night rule (with buddy pairs), freshness, geohash, tap triage rules, handoff codes, matching, Cedar request building (`supplyPolicy.ts`), travel ranking (`routes.ts`), bed shards (`shards.ts`). |
 | `services/policies/` | Cedar schema and policies for supply allocation, deployed to Verified Permissions and checked locally with the Cedar engine in tests. |
 | `services/src/core/` | Use cases and the router. Depend only on the ports in `core/ports.ts`. |
 | `services/src/adapters/aws/` | DynamoDB, S3, Rekognition, Bedrock, Step Functions, Verified Permissions, Amazon Location routes, EventBridge Scheduler, SNS. |

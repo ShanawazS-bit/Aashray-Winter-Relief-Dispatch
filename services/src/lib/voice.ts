@@ -5,9 +5,21 @@
  */
 import { z } from 'zod';
 import { PACKAGING, MAX_PORTIONS, type Packaging } from './food.js';
-import { parseModelJson } from './triage.js';
 
 /** WhatsApp voice notes have one channel: the whole transcript is the sender's words. */
+/** Strip code fences and parse. Returns null on anything malformed. */
+export function parseModelJson(text: string): unknown {
+  const trimmed = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '');
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+}
+
 export function transcriptText(transcriptJson: unknown): string {
   const r = (transcriptJson as { results?: { transcripts?: { transcript?: string }[] } })?.results;
   return (r?.transcripts ?? []).map((t) => t.transcript ?? '').join(' ').replace(/\s+/g, ' ').trim().slice(0, 4000);

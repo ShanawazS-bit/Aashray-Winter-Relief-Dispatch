@@ -30,7 +30,7 @@ function call(method: string, path: string, body: Record<string, unknown> = {}, 
 /** A volunteer's coarse cell (geohash-5) next to the reports. */
 const NEAR = ngeohash.encode(RANCHI.lat, RANCHI.lng, 5);
 
-async function report(opts: { lat?: number; lng?: number; childConcern?: boolean; capturedAt?: number } = {}) {
+async function report(opts: { lat?: number; lng?: number; childConcern?: boolean; capturedAt?: number; taps?: Record<string, unknown> } = {}) {
   const reportId = randomUUID();
   const statusToken = randomBytes(32).toString('base64url');
   await call('POST', '/reports/upload', { reportId });
@@ -42,6 +42,7 @@ async function report(opts: { lat?: number; lng?: number; childConcern?: boolean
     lng: opts.lng ?? RANCHI.lng,
     capturedAt: opts.capturedAt ?? clock.now(),
     childConcern: opts.childConcern ?? false,
+    ...(opts.taps && { taps: opts.taps }),
   });
   await d.workflow.lastRun;
   const status = async () => (await call('GET', `/reports/${reportId}/status`, {}, undefined, { 'x-status-token': statusToken })).body as { state: string };
@@ -253,12 +254,9 @@ describe('safeguarding', () => {
     expect(view.helplines.map((h) => h.number)).toContain('1098');
   });
 
-  it('model-detected possible minor also routes to a coordinator', async () => {
-    const v = JSON.parse(d.triageModel.text);
-    v.observations.possibleMinor = true;
-    d.triageModel.text = JSON.stringify(v);
-    const r = await report();
-    expect((await d.repo.getTicket(r.reportId))).toMatchObject({ status: 'escalated', safeguarding: true, queue: 'P0' });
+  it('a tapped "not responding or injured" goes to a coordinator (P0), not a volunteer', async () => {
+    const r = await report({ taps: { peopleCount: 1, unresponsive: true } });
+    expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'POSSIBLE_MEDICAL_EMERGENCY', queue: 'P0' });
   });
 
   it('a duplicate report flagging a child marks the open ticket for safeguarding', async () => {
@@ -289,7 +287,14 @@ describe('failure paths go to a coordinator', () => {
     expect(await d.repo.getTicket(reportId)).toMatchObject({ status: 'escalated', escalationReason: 'BLUR_FAILED' });
   });
 
-  it('nothing detected: whole frame blurred, then escalated for a human', async () => {
+  it('nothing detected but the reporter counted people: whole frame blurred, and the run goes ahead', async () => {
+    d.detector.faces = [];
+    d.detector.people = [];
+    const r = await report({ taps: { peopleCount: 2, noCover: true, wetClothes: true } });
+    expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'matching', urgency: 3, triage: { headcount: 2 }, blurDetections: 0 });
+  });
+
+  it('nothing detected and no taps (WhatsApp): whole frame blurred, then escalated for a human', async () => {
     d.detector.faces = [];
     d.detector.people = [];
     const r = await report();
@@ -309,20 +314,15 @@ describe('failure paths go to a coordinator', () => {
     expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'NO_PERSON_DETECTED', queue: 'P0', safeguarding: true });
   });
 
-  it('invalid model output goes to a coordinator', async () => {
-    d.triageModel.text = '{"headcount": 2, "priority": "dispatch now"}';
-    const r = await report();
-    expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'TRIAGE_INVALID' });
+  it('invalid taps are refused at intake; nothing is created', async () => {
+    const reportId = randomUUID();
+    const res = await call('POST', '/reports', { reportId, statusToken: randomBytes(32).toString('base64url'), ...RANCHI, taps: { peopleCount: 99 } });
+    expect(res).toMatchObject({ status: 400, body: { error: 'INVALID_TAPS' } });
+    expect(await d.repo.getTicket(reportId)).toBeUndefined();
   });
 
-  it('model unavailable goes to a coordinator', async () => {
-    d.triageModel.fail = true;
-    const r = await report();
-    expect(await d.repo.getTicket(r.reportId)).toMatchObject({ status: 'escalated', escalationReason: 'TRIAGE_UNAVAILABLE' });
-  });
-
-  it('coordinator can requeue a failed-triage ticket with manual triage', async () => {
-    d.triageModel.fail = true;
+  it('coordinator can requeue an untriaged ticket with manual triage', async () => {
+    d.detector.fail = true;
     const r = await report();
     expect(await call('POST', `/coordinator/tickets/${r.reportId}/requeue`, {}, COORD)).toMatchObject({ body: { error: 'MANUAL_TRIAGE_REQUIRED' } });
     expect(await call('POST', `/coordinator/tickets/${r.reportId}/requeue`, { headcount: 1, urgency: 2 }, COORD)).toMatchObject({ status: 200 });

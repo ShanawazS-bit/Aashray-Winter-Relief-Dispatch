@@ -2,7 +2,7 @@ import { DEFAULT_FOOD_LIMITS } from '../../lib/food.js';
 import type { Clock, Deps } from '../../core/ports.js';
 import { seedSupply, seedVolunteers } from '../../seed.js';
 import { onTimer } from '../../core/dispatch.js';
-import { FakeDetector, FakeListingModel, FakeTranscriber, FakeTriageModel, LocalTimers, LocalWorkflow, MemoryImageStore, MockMessenger, MockNotifier } from './local.js';
+import { FakeDetector, FakeListingModel, FakeTranscriber, LocalTimers, LocalWorkflow, MemoryImageStore, MockMessenger, MockNotifier } from './local.js';
 import { StraightLineRouter } from '../../lib/routes.js';
 import { LocalCedarPolicy } from './cedarPolicy.js';
 import { MemoryRepo } from './memoryRepo.js';
@@ -21,7 +21,6 @@ export interface MemoryDeps extends Deps {
   repo: MemoryRepo;
   images: MemoryImageStore;
   detector: FakeDetector;
-  triageModel: FakeTriageModel;
   workflow: LocalWorkflow;
   notifier: MockNotifier;
   policy: LocalCedarPolicy;
@@ -45,7 +44,6 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
     repo,
     images,
     detector: new FakeDetector(),
-    triageModel: new FakeTriageModel(),
     workflow,
     notifier: new MockNotifier(),
     policy: new LocalCedarPolicy(),

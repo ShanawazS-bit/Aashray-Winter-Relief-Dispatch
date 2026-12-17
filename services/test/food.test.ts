@@ -113,7 +113,8 @@ describe('donor role', () => {
     const mine = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
     expect(mine).toHaveLength(1);
     expect(mine[0]).toMatchObject({ listingId, packaging: 'BULK_VESSELS', portions: 30, state: 'Received' });
-    expect(Object.keys(mine[0]!).sort()).toEqual(['createdAt', 'listingId', 'message', 'packaging', 'portions', 'state']);
+    expect(Object.keys(mine[0]!).sort()).toEqual(['createdAt', 'deliveredAt', 'listingId', 'message', 'packaging', 'portions', 'state']);
+    expect(mine[0]!.deliveredAt).toBeNull();
     d.repo.volunteers.set('donor-fake-2', { volunteerId: 'donor-fake-2', displayName: '[FAKE] Other caterer', approved: true, verified: false, kind: 'donor' });
     expect((await call('GET', '/donor/listings', {}, { userId: 'donor-fake-2', groups: ['donor'] })).body).toEqual([]);
   });
@@ -172,7 +173,10 @@ describe('bulk vessels', () => {
     expect(incoming[0]!.food).toEqual({ packaging: 'BULK_VESSELS', portions: 30 });
     const { code } = (await call('POST', `/caretaker/tickets/${listingId}/code`, {}, caretaker('shelter-fake-01'))).body as { code: string };
     expect((await call('POST', `/volunteer/tickets/${listingId}/close`, { outcome: 'helped', photoKey: up.key, code }, vol('vol-fake-van'))).body).toEqual({ status: 'helped' });
-    expect(((await call('GET', '/donor/listings', {}, DONOR)).body as { state: string }[])[0]!.state).toBe('Resolved');
+    // Proof for the donor: delivered and confirmed by the meal point's code, with the time and nothing about where.
+    const [mine] = (await call('GET', '/donor/listings', {}, DONOR)).body as Record<string, unknown>[];
+    expect(mine).toMatchObject({ state: 'Resolved', deliveredAt: clock.now(), message: expect.stringContaining('one-time code') });
+    expect(JSON.stringify(mine)).not.toMatch(/shelter-fake|lat|lng|vol-fake/);
   });
 
   it('at night the two-person rule still holds: a verified partner van may go alone', async () => {

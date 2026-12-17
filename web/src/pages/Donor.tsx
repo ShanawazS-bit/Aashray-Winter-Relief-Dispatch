@@ -11,6 +11,7 @@ interface Listing {
   portions: number;
   createdAt: number;
   state: string;
+  deliveredAt: number | null;
   message: string;
 }
 
@@ -74,6 +75,7 @@ export default function Donor() {
               <li key={l.listingId} className="card">
                 <strong>{l.portions} {l.packaging === 'BULK_VESSELS' ? 'portions in bulk vessels' : 'packed meals'}</strong> · {l.state}
                 <p className="hint">{new Date(l.createdAt).toLocaleTimeString()} · {l.message}</p>
+                {l.deliveredAt && <p className="ok">✓ Delivered {new Date(l.deliveredAt).toLocaleTimeString()} · confirmed by the meal point's code</p>}
               </li>
             ))}
           </ul>

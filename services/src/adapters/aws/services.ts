@@ -1,4 +1,3 @@
-import { BedrockRuntimeClient, ConverseCommand, type ConverseCommandInput } from '@aws-sdk/client-bedrock-runtime';
 import { DetectFacesCommand, DetectLabelsCommand, RekognitionClient } from '@aws-sdk/client-rekognition';
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
@@ -6,8 +5,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { SFNClient, SendTaskSuccessCommand, StartExecutionCommand, ExecutionAlreadyExists } from '@aws-sdk/client-sfn';
 import { PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 import { log } from '../../lib/log.js';
-import { TRIAGE_PROMPT } from '../../lib/triage.js';
-import type { Box, Detector, ImageStore, Notifier, TriageModel, Workflow } from '../../core/ports.js';
+import type { Box, Detector, ImageStore, Notifier, Workflow } from '../../core/ports.js';
 
 /** S3 with presigned POST (only POST policies enforce content-length-range). Bucket default encryption is SSE-KMS. */
 export class S3ImageStore implements ImageStore {
@@ -80,27 +78,6 @@ export class RekognitionDetector implements Detector {
         .map((i) => toBox(i.BoundingBox))
         .filter((b): b is Box => !!b),
     };
-  }
-}
-
-/** Bedrock Converse on the BLURRED image only. Model ID and region come from config. */
-export class BedrockTriageModel implements TriageModel {
-  constructor(
-    private modelId: string,
-    private guardrail?: { id: string; version: string },
-    private br = new BedrockRuntimeClient({}),
-  ) {}
-
-  async extract(blurredJpeg: Uint8Array) {
-    const input: ConverseCommandInput = {
-      modelId: this.modelId,
-      messages: [{ role: 'user', content: [{ image: { format: 'jpeg', source: { bytes: blurredJpeg } } }, { text: TRIAGE_PROMPT }] }],
-      inferenceConfig: { maxTokens: 400, temperature: 0 },
-    };
-    if (this.guardrail) input.guardrailConfig = { guardrailIdentifier: this.guardrail.id, guardrailVersion: this.guardrail.version };
-    const r = await this.br.send(new ConverseCommand(input));
-    if (r.stopReason === 'guardrail_intervened') return '';
-    return (r.output?.message?.content ?? []).map((c) => c.text ?? '').join('');
   }
 }
 

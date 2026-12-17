@@ -5,7 +5,7 @@ import { checkCode, generateCode, MAX_ATTEMPTS, newStoredCode } from '../src/lib
 import { rankSupply, type SupplyItem } from '../src/lib/match.js';
 import { decideAccept, isNightInstant, isNightRun } from '../src/lib/nightRule.js';
 import { reporterView, TICKET_STATES, toReporterState } from '../src/lib/states.js';
-import { decideRoute, parseModelJson, validateTriage } from '../src/lib/triage.js';
+import { decideRoute, parseTaps, tapsTriage } from '../src/lib/triage.js';
 
 /** IST is UTC+5:30. ist(22, 0) is 22:00 IST on 17 Dec 2026. */
 const ist = (h: number, m = 0) => Date.UTC(2026, 11, 17, h, m) - (5 * 60 + 30) * 60_000;
@@ -132,45 +132,36 @@ describe('dedupe cells', () => {
   });
 });
 
-describe('triage validation (LLM only extracts)', () => {
-  const good = {
-    headcount: 2.6,
-    observations: {
-      appearsUnresponsive: false,
-      visibleInjury: false,
-      noWarmCoverings: true,
-      elderlyPresent: true,
-      possibleMinor: false,
-      traffickingIndicators: false,
-    },
-    landmarks: ['bus stop <script>', 'under flyover'],
-    imageUsable: true,
-  };
+describe('triage from reporter taps (no model)', () => {
+  const taps = (o: Record<string, unknown> = {}) => ({ peopleCount: 2, ...o });
+  const route = (o: Record<string, unknown> = {}, child = false) => decideRoute(tapsTriage(parseTaps(taps(o))!), child);
 
-  it('accepts valid output, clamps headcount and sanitises landmarks', () => {
-    const v = validateTriage(good)!;
-    expect(v.headcount).toBe(3);
-    expect(v.landmarks[0]).toBe('bus stop script');
-    expect(validateTriage({ ...good, headcount: 500 })!.headcount).toBe(20);
-    expect(validateTriage({ ...good, headcount: -3 })!.headcount).toBe(0);
+  it('validates taps at the trust boundary and cleans the landmark', () => {
+    expect(parseTaps(undefined)).toBeUndefined();
+    expect(parseTaps(taps({ landmark: '  bus stop <script>  near   gate ' }))).toEqual({ peopleCount: 2, elderly: false, noCover: false, wetClothes: false, unresponsive: false, landmark: 'bus stop script near gate' });
+    expect(parseTaps(taps({ landmark: 'x'.repeat(500) }))!.landmark).toHaveLength(120);
+    for (const bad of [null, [], 'two', { peopleCount: 0 }, { peopleCount: 21 }, { peopleCount: 1.5 }, taps({ elderly: 'yes' }), taps({ priority: 'P0' }), taps({ landmark: 5 })]) {
+      expect(parseTaps(bad), JSON.stringify(bad)).toBeNull();
+    }
   });
 
-  it('rejects extra keys, missing keys and non-JSON', () => {
-    expect(validateTriage({ ...good, priority: 'P0' })).toBeNull();
-    expect(validateTriage({ headcount: 1 })).toBeNull();
-    expect(validateTriage(parseModelJson('Sure! Here is the JSON'))).toBeNull();
-    expect(validateTriage(parseModelJson('```json\n' + JSON.stringify(good) + '\n```'))).not.toBeNull();
+  it('urgency: each of no cover, wet clothes, an elderly person adds one level, max 3', () => {
+    expect(route()).toMatchObject({ kind: 'dispatch', urgency: 1, confidence: 'high', headcount: 2 });
+    expect(route({ noCover: true })).toMatchObject({ urgency: 2 });
+    expect(route({ wetClothes: true })).toMatchObject({ urgency: 2 });
+    expect(route({ elderly: true })).toMatchObject({ urgency: 2 });
+    expect(route({ noCover: true, wetClothes: true })).toMatchObject({ urgency: 3 });
+    expect(route({ noCover: true, wetClothes: true, elderly: true })).toMatchObject({ urgency: 3 });
   });
 
-  it('routes children and suspected trafficking to a coordinator, never dispatch', () => {
-    const v = validateTriage(good)!;
-    expect(decideRoute({ ...v, observations: { ...v.observations, possibleMinor: true } }, false)).toMatchObject({ kind: 'coordinator', queue: 'P0', reason: 'SAFEGUARDING' });
-    expect(decideRoute({ ...v, observations: { ...v.observations, traffickingIndicators: true } }, false)).toMatchObject({ kind: 'coordinator', reason: 'SAFEGUARDING' });
-    expect(decideRoute(v, true)).toMatchObject({ kind: 'coordinator', reason: 'SAFEGUARDING' });
+  it('a child concern or a person not responding goes to a coordinator (P0), never dispatch', () => {
+    expect(route({}, true)).toMatchObject({ kind: 'coordinator', queue: 'P0', reason: 'SAFEGUARDING' });
+    expect(route({ unresponsive: true })).toMatchObject({ kind: 'coordinator', queue: 'P0', reason: 'POSSIBLE_MEDICAL_EMERGENCY' });
+    expect(route({ unresponsive: true }, true)).toMatchObject({ reason: 'SAFEGUARDING' });
   });
 
-  it('code, not the model, decides urgency', () => {
-    expect(decideRoute(validateTriage(good)!, false)).toMatchObject({ kind: 'dispatch', urgency: 3 });
+  it('without taps (WhatsApp): one person, urgency 1, medium confidence', () => {
+    expect(decideRoute(tapsTriage(undefined), false, false)).toEqual({ kind: 'dispatch', urgency: 1, confidence: 'medium', headcount: 1 });
   });
 });
 

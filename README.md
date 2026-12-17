@@ -2,6 +2,8 @@
 
 Report → triage → dedupe → match → dispatch → verify, for people sleeping out in a cold wave. Hackathon build. **All shelters, volunteers and supplies are fake seed data.** See `Source-of-Truth.md` (spec) and `architecture.md` (what's built and why).
 
+Taken from Aashray v3: the reporter answers a few taps (people count, no cover, wet clothes, elderly, not responding) and fixed rules set urgency, with no AI reading the report photo. The citizen pages have an English/हिन्दी switch. Donors see proof of delivery: the time the meal point confirmed it with its one-time code, and nothing about where.
+
 ## Run it locally (no AWS needed)
 
 ```bash
@@ -12,7 +14,7 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:5173. The API runs in memory on port 8787 with fake triage, a dev "detector" that pixelates the centre 90% of each photo, and a mock notifier. Restarting the server wipes all data.
+Open http://localhost:5173. The API runs in memory on port 8787 with tap-based triage (no model), a dev "detector" that pixelates the centre 90% of each photo, and a mock notifier. Restarting the server wipes all data.
 
 ### Demo script (3 minutes)
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, ApiError } from '../lib/api';
 import { findMyReport, flushQueue, isPending } from '../lib/reports';
+import { LangToggle, useT } from '../lib/i18n';
 import { EmergencyBanner } from './Report';
 
 interface View {
@@ -18,6 +19,7 @@ export default function Status() {
   const [pending, setPending] = useState(false);
   const [missing, setMissing] = useState(false);
   const mine = findMyReport(reportId);
+  const t = useT();
 
   useEffect(() => {
     let stop = false;
@@ -48,19 +50,20 @@ export default function Status() {
   return (
     <main className="page">
       <EmergencyBanner />
-      <h1>Your report</h1>
-      {missing && !pending && <p className="error">We could not find this report on this device.</p>}
-      {pending && <p className="warn">Saved on your phone. It will send automatically when you are back online.</p>}
+      <LangToggle />
+      <h1>{t('Your report')}</h1>
+      {missing && !pending && <p className="error">{t('We could not find this report on this device.')}</p>}
+      {pending && <p className="warn">{t('Saved on your phone. It will send automatically when you are back online.')}</p>}
       <ol className="steps">
         {STEPS.map((s, i) => (
           <li key={s} className={i <= idx ? 'done' : ''}>
-            {s}
+            {t(s)}
           </li>
         ))}
       </ol>
-      {view && <p className="lead">{view.message}</p>}
-      <p className="hint">You will not see who is helping or where. That keeps everyone safe.</p>
-      <Link to="/">Back</Link>
+      {view && <p className="lead">{t(view.message)}</p>}
+      <p className="hint">{t('You will not see who is helping or where. That keeps everyone safe.')}</p>
+      <Link to="/">{t('Back')}</Link>
     </main>
   );
 }

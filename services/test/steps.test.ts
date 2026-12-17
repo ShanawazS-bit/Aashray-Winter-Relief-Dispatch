@@ -63,13 +63,12 @@ describe('every step is safe to retry', () => {
     await expect(blurStep(d, id)).rejects.toMatchObject({ name: 'BLUR_FAILED' });
   });
 
-  it('triage twice: the model is asked once', async () => {
+  it('triage twice: one TRIAGED event, same result', async () => {
     const id = await received();
     await blurStep(d, id);
-    const extract = vi.spyOn(d.triageModel, 'extract');
     expect(await triageStep(d, id)).toEqual({ next: 'continue' });
     expect(await triageStep(d, id)).toEqual({ next: 'continue' });
-    expect(extract).toHaveBeenCalledTimes(1);
+    expect((await d.repo.listEvents(id)).filter((e) => e.reasonCode === 'TRIAGED')).toHaveLength(1);
   });
 
   it('triage never runs without a blurred image', async () => {

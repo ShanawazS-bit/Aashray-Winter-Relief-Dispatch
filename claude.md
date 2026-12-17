@@ -35,7 +35,7 @@ Workflow
 * YOU MUST ask before cdk deploy, cdk destroy or anything that sends a real SMS.
 * Check model IDs and AWS API parameters against current AWS docs. Do not rely on memory.
 Privacy and safety (IMPORTANT, never trade these for speed)
-* Blur faces before anything else reads an image. Bedrock and users only ever get the blurred copy. If blurring fails, stop and send the ticket to a coordinator.
+* Blur faces before anything else reads an image. Bedrock and users only ever get the blurred copy (Bedrock reads only donor voice-note transcripts now; report triage is rules over the reporter's taps). If blurring fails, stop and send the ticket to a coordinator.
 * Accepted exception (decided 2026-12-17): WhatsApp photos pass through Meta's servers before we can blur them. Nothing of ours reads them before blur.
 * Delete the raw image when the ticket closes. An S3 lifecycle rule (1 day) is the backstop.
 * Never log images, exact coordinates, phone numbers or task tokens.
@@ -56,7 +56,7 @@ Dispatch rules (IMPORTANT, enforce server-side, cover each with a test)
 Architecture rules
 * Read architecture.md before changing the pipeline. If code and that file disagree, ask.
 * Start the workflow when the reporter submits, not on the S3 upload event.
-* The LLM only extracts and explains. Eligibility and matching are deterministic code and Cedar policies.
+* The LLM only extracts and explains. Eligibility, urgency and matching are deterministic code and Cedar policies.
 * Validate Bedrock output against the JSON schema. Invalid output goes to a coordinator.
 * Claim beds and bundles with DynamoDB conditional writes. Never read, check, then write.
 * Four tables: Tickets, Supply, Volunteers, Events. Every status change appends to Events.
@@ -75,6 +75,7 @@ Gotchas
 * Never paste a Meta access token into chat, code or CDK context. It goes only into the Secrets Manager secret, typed by a person.
 * Cloud API webhook: check X-Hub-Signature-256 on the raw body before parsing. Send the token only to Meta hosts.
 * WhatsApp free-form replies work only within 24 hours of the user's last message. A later update (Assigned, Resolved) needs a Meta-approved template.
+* Citizen-page text goes through `useT()` (web/src/lib/i18n.tsx). A server status message needs a Hindi entry with the exact English key; a test checks every one.
 * Nova and other services may differ by region. Keep region and model ID in config.
 * Cedar: compute values such as hoursSinceCooked in code and pass them as context.
 * API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.
