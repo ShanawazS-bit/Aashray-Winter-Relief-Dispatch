@@ -12,6 +12,7 @@ Build order
 
 Winter Relief Dispatch: Source of Truth (Hackathon Edition)
 One consolidated spec. Where earlier notes contradicted each other, the decision is made here and logged in section 15. All demo data is fake.
+Updated 17 Dec 2026 to match what was built. Changed rules are marked "(changed)". Section 17 records what was built, why, and how each tradeoff was handled. architecture.md has the technical detail.
 1. Purpose and non-goals
 A coordination layer for NGOs and volunteers during cold waves. It connects people who report someone in need with nearby volunteers, shelters and supplies.
 * It is not an emergency service. The report flow always shows 112 (India’s emergency number).
@@ -22,7 +23,7 @@ The most likely way to fail a demo is a broken happy path, not a missing edge ca
 Tier 1: must work live
 1. Report: PWA page, photo plus GPS, idempotent submit.
 2. Blur: Rekognition face and person detection, Lambda blur and re-encode, explicit delete of the raw image.
-3. Triage: Bedrock extracts headcount, urgency and landmarks from the blurred image only. Code decides.
+3. Triage (changed): the reporter taps what they see (people count, no cover, wet clothes, elderly, not responding, landmark). Fixed rules in code set route and urgency. No model reads the report photo.
 4. Dedupe: geohash lookup including neighbouring cells, with a lock item.
 5. Match: shelter and blanket supply, filtered by Cedar, ranked by Location Service, held by a conditional write.
 6. Dispatch: SNS or push alert, single accept (day) and the two-person night rule (see section 8).
@@ -38,7 +39,7 @@ Tier 2: only if Tier 1 is solid
 Tier 3: describe in the pitch, do not build
 * Offline-verifiable QR handoff.
 * Web Push plus WebSocket as primary alerts (fall back to SNS or push-only demo).
-* Food rescue (cut first), then voice notes.
+* Food rescue (cut first), then voice notes. (changed: both built, see section 17)
 * Gallery-photo bypass check beyond the simple client check.
 * Real SMS to Indian numbers (DLT registration takes days; demo with push or a mocked SMS).
 3. Architecture at a glance
@@ -47,7 +48,8 @@ Client	PWA on Amplify (no install, one codebase)
 Edge	API Gateway behind WAF
 Orchestration	Step Functions with task tokens
 Image	S3, Rekognition (DetectFaces, DetectLabels Person/Head), Lambda blur
-Extraction	Bedrock (extracts only; rules decide)
+Extraction	Bedrock Nova, only for donor voice-note transcripts (extracts only; rules decide). Report triage uses no model (changed)
+Front door	WhatsApp (Meta Cloud API webhook on API Gateway) for citizens and donors; the PWA for everyone else (changed)
 State	DynamoDB
 Timers	EventBridge Scheduler
 Policy	Cedar
@@ -71,8 +73,13 @@ Upload rules
 1. Rekognition runs DetectFaces and DetectLabels (Person, Head).
 2. Lambda blurs the union of face boxes and full-person or head-region boxes, then re-encodes the image so EXIF (GPS, device data) does not survive.
 3. The raw image is deleted explicitly in code immediately after the blurred copy is written. Lifecycle rules are only a backstop.
-4. Bedrock sees only the blurred image. Photos can contain text, so the model output is validated against a strict schema, and headcount and urgency are clamped before rules use them.
-5. Code, not the model, decides priority and routing.
+4. (changed) No model reads the photo. The reporter's taps are validated at the API (people 1 to 20, yes/no flags, landmark of at most 120 characters, letters, digits and light punctuation only). An invalid set is rejected with 400 and creates nothing.
+5. Code decides priority and routing:
+   * Child concern flag: P0 safeguarding queue with helplines, never volunteer dispatch.
+   * Not responding or injured: P0 medical queue (the screen repeats the 112 call).
+   * Urgency = 1 plus one for each of no cover, wet clothes and an elderly person, at most 3.
+   * No taps (a WhatsApp report): one person, urgency 1, confidence starts at medium instead of high.
+   * If Rekognition finds nobody: with taps, the whole frame is blurred and the run goes ahead (the screen asks for surroundings, not faces); without taps, a coordinator decides.
 6. If anything fails, the ticket goes to a coordinator (P2 queue). Raw images are never shown to anyone.
 4.3 Dedupe
 * Geohash lookup in DynamoDB, including the 8 neighbouring cells, so reports just across a cell edge still merge.
@@ -151,7 +158,7 @@ Events schema is fixed. Only those fields. Never raw ticket payloads or exact co
 Failure	Response
 No team in time (likely at night)	Escalate to coordinator. Never relax the two-person rule.
 Caretaker cannot confirm	Coordinator closes manually with a recorded reason.
-Bedrock or Rekognition unavailable	Manual triage. Raw images are not shown.
+Rekognition unavailable	Manual triage. Raw images are not shown. (changed: report triage no longer depends on Bedrock, so a model outage only affects donor voice notes)
 Reporter offline	Report queues on the phone. Age counts from capture time, so it may arrive stale.
 Shelter data stale	Confirm before dispatch using lastConfirmed.
 Duplicate timer or accept race	Idempotent handlers with version checks.
@@ -161,6 +168,7 @@ PWA, not native	No install, one codebase	Weaker push and background support on i
 Serverless AWS only	Little to operate, fits the rules	Lock-in, more services to wire, regional gaps
 Blur, then delete photos	Less exposure of vulnerable people	Little evidence for disputes; blur can miss faces
 LLM extracts, code decides	Predictable, testable decisions	Rules miss unusual cases
+Reporter taps instead of a vision model (changed)	Works on any phone, no model cost or latency, no photo sent to a model, reporters see what drives urgency	Depends on the reporter's honesty and attention; a reporter who ticks nothing gets urgency 1
 Geohash dedupe	Cheap and simple	Can merge different people or split one
 Two-person or partner vehicle at night	Safer for volunteers and the person	Fewer runs when the cold is worst
 OTP or QR handoff	A photo alone cannot fake a transfer	Depends on a caretaker with a working phone
@@ -192,6 +200,10 @@ Cut-off geohash-6 sentence	Truncate on terminal state.
 IP rate limits vs CGNAT	Generous IP limits plus per-install-ID and per-geohash limits. No fingerprinting.
 Audit log with no actor	Added pseudonymous actorPseudoId.
 Reporter left on “Received” with no help	Same three states, but copy changes and shows 112.
+Handoff code: 4 digits (claude.md) vs 6 (this spec)	6 digits, 5 attempts, in config (handoffCodeDigits).
+Separate Locks table vs four tables	Lock items live in the Tickets table.
+Model triage (this spec) vs reporter taps (Aashray v3)	Taps and fixed rules. Photo stays required for the blur and dedupe evidence.
+Food rescue "cut first" vs team request	Built, behind the same pipeline, with placeholder safety limits.
 16. Suggested build order (hackathon)
 1. Day 1: report form, S3 presigned POST, ticket table, Step Functions skeleton.
 2. Blur Lambda and Bedrock extraction with schema validation.
@@ -201,4 +213,50 @@ Reporter left on “Received” with no help	Same three states, but copy changes
 6. Reporter status page with the three states and 112.
 7. Rehearse the demo with fake data. Only then touch Tier 2.
 Demo script (3 minutes)
-Report a photo, show the blurred result, show the extracted headcount and urgency, show a shelter match, simulate a night dispatch with two accepts, close with an OTP, and show the reporter seeing Received then Assigned then Resolved.
+Report a photo and tap what you see (switch to हिन्दी to show the Hindi page), show the blurred result, show the headcount and urgency the rules set, show a shelter match, simulate a night dispatch with two accepts, close with an OTP, and show the reporter seeing Received then Assigned then Resolved.
+
+17. What was built, why, and how the tradeoffs were handled (17 Dec 2026)
+Deployed as the CDK stack WinterReliefDispatch in ap-southeast-2 (Sydney). Branch feat/food-rescue on GitHub. Test results are in TEST-REPORT.md.
+
+17.1 What was built
+Area	Built	Why
+Tier 1 loop	Report, blur, triage, dedupe, match, dispatch, close, reporter status	The demo's happy path, end to end on AWS
+Tier 2	Freshness decay (computed from timestamps), hold-expiry sweep, wave dispatch (5, then 10 after 90 s), 20-minute no-movement timer, buddy teams, P0/P2 queues, bed sharding, Cedar on Verified Permissions, road-time ranking on Amazon Location	Tier 1 was solid, so Tier 2 safety and scale features went in
+Food rescue	Donors (coordinator-approved) list packed meals or bulk vessels with cooked time, temperature and a tray photo showing the thermometer. Too old or unsafe temperature: refused. Bulk needs a car or van. Delivery closes only with the meal point's code and a drop-off photo	The team asked for it; it reuses the same workflow, so it added little risk
+WhatsApp front door	Citizens send a photo and a location pin (CHILD flags a child, STATUS checks progress). Donors send a voice note in Hindi or English; Transcribe and Bedrock extract the listing, code validates it. Meta Cloud API webhook with signature check	Most people in Jharkhand already use WhatsApp; no app to open or install
+Jharkhand focus	Fake seed shelters, blanket depots and meal points in Ranchi, Jamshedpur and Dhanbad; coordinator map centred on Ranchi	The pilot region
+From Aashray v3	Reporter taps with rule-based urgency; English/हिन्दी switch on citizen pages; donor proof of delivery	The parts v3 did better than this spec (17.3)
+
+17.2 Tradeoffs and how we handled them
+Tradeoff	How it was handled
+Speed vs privacy	Privacy rules were never cut: blur before any read, raw image deleted in code, exact location only to the assigned team and coordinators, enforced in the API and covered by tests. Logs go through an allowlist (no coordinates, phone numbers, images or task tokens).
+WhatsApp photos reach Meta before our blur	Accepted by the team on 17 Dec 2026 as the price of the WhatsApp front door. Nothing of ours reads a photo before blur. Phone numbers are stored only as keyed hashes.
+Meta Cloud API vs AWS End User Messaging Social	Business verification takes weeks, so the demo uses Meta's test number through a webhook on API Gateway and Lambda. The token lives only in Secrets Manager, typed by a person. The Social path stays in the code for later.
+Model triage vs reporter taps	Taps won (see 17.3). Cost: urgency depends on the reporter. A coordinator can still re-triage any ticket by hand.
+Taps vs photo with nobody in shot	The report screen now asks for the surroundings, not faces. With taps, an empty photo is not suspicious, so it is whole-frame blurred and dispatched. Without taps (WhatsApp) it still goes to a coordinator.
+WhatsApp updates after 24 hours	Free-form replies work only within 24 hours of the user's last message. Pushed Assigned/Resolved messages need Meta-approved templates, which were not built; citizens type STATUS.
+Data residency	The AWS account's Region is Sydney, so data is stored in Australia, not India. Bedrock is reached through a global inference profile. Confirm with the NGO partner before any real use.
+Night safety vs speed	The two-person rule is never relaxed automatically. Buddy teams make night dispatch fast; a missing second accept escalates to a coordinator.
+Food safety	Limits are placeholders in config (240 minutes, 60 °C hot, 5 °C cold) until checked against official guidance. The volunteer still checks food at pickup.
+SMS	Not sent. India's DLT registration takes days. Coordinator alerts go by SNS email; volunteers see runs in the app.
+Seed data	Fake and labelled [FAKE]. Seed is written on stack creation only; a reseed script updates a live stack.
+
+17.3 Aashray v3: what we took and what we did not
+Took	Why
+Reporter taps, rule-based urgency	Faster and cheaper than a vision model, works when the photo shows no person, and the rule is explainable to a coordinator
+Hindi toggle	Most reporters in Jharkhand read Hindi first. Static text, no translation service, choice kept on the phone
+Donor proof of delivery	Donors see the time the meal point confirmed delivery with its one-time code, never where it went or who carried it. v3's mock OTP was not needed: food delivery already closes with a real server-generated code
+"Photograph the surroundings, not faces"	Better for the dignity of the person photographed
+Did not take	Why
+Points, leaderboards, share cards	Gamifying people in distress is a dignity risk, and outside the one loop
+Wedding surplus slots, trusted reporter role, rebrand	Outside the loop for a 3-day build; the trusted role would weaken the "approval before tickets" rule
+Optional photo	The photo is the only evidence a coordinator gets and drives dedupe and blur checks
+
+17.4 Defects found in system testing (all fixed and retested)
+D1 Coordinator approve failed (invalid DynamoDB condition). D2 WhatsApp webhook failed while Meta's token was not yet filled in. D3 Amplify served its placeholder page after deploy. D4 A child-concern report with nobody in the photo went to P2 instead of P0; escalation now decides P0 itself.
+
+17.5 Still open
+* Real WhatsApp messages need the Meta access token and app secret typed into Secrets Manager and the webhook set in Meta's dashboard.
+* The Hindi text needs review by a native speaker. Staff screens are English only.
+* Consent of the photographed person, coordinator staffing overnight, and volunteer vetting (section 14) are unchanged.
+

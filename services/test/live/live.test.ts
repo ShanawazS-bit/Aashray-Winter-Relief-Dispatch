@@ -99,13 +99,13 @@ async function until<T>(what: string, f: () => Promise<T | undefined>, ms = 120_
   }
 }
 
-async function report(at = RANCHI) {
+async function report(at = RANCHI, extra: Record<string, unknown> = {}) {
   const reportId = randomUUID();
   const statusToken = randomBytes(32).toString('base64url');
   const up = await http('POST', '/reports/upload', { body: { reportId } });
   expect(up.status).toBe(200);
   expect((await postForm((up.body as unknown as { upload: { url: string; fields: Record<string, string> } }).upload, JPEG)).status).toBe(204);
-  const sub = await http('POST', '/reports', { body: { reportId, statusToken, ...at, capturedAt: Date.now(), childConcern: false } });
+  const sub = await http('POST', '/reports', { body: { reportId, statusToken, ...at, capturedAt: Date.now(), childConcern: false, ...extra } });
   expect(sub.status, JSON.stringify(sub.body)).toBe(200);
   const ticketId = (sub.body as unknown as { ticketId?: string }).ticketId ?? reportId;
   opened.add(ticketId);
@@ -282,6 +282,22 @@ describe.skipIf(!live)('live system', () => {
     });
     expect(held.supplyHold!.itemId).toMatch(/-jsr$/);
   }, 180_000);
+
+  it('AT-11 v3 taps: a photo with nobody in shot is still dispatched, with urgency from the rules (no model)', async () => {
+    const x = await report({ lat: 23.7957 + Math.random() * 0.004, lng: 86.4304 + Math.random() * 0.004 }, { taps: { peopleCount: 2, noCover: true, wetClothes: true, landmark: 'near the station gate' } });
+    const c = await token(coord);
+    const t = await until('tap-triaged ticket', async () => {
+      const v = (await http('GET', `/coordinator/tickets/${x.ticketId}`, { auth: c })).body as unknown as { status?: string; urgency?: number; triage?: { headcount: number; landmarks: string[] }; escalationReason?: string };
+      return v.status && !['received', 'triaged'].includes(v.status) ? v : undefined;
+    });
+    expect(t.escalationReason).toBeUndefined();
+    expect(t).toMatchObject({ urgency: 3, triage: { headcount: 2, landmarks: ['near the station gate'] } });
+  }, 180_000);
+
+  it('AT-12 invalid taps are refused before anything is created', async () => {
+    const res = await http('POST', '/reports', { body: { reportId: randomUUID(), statusToken: randomBytes(32).toString('base64url'), ...RANCHI, taps: { peopleCount: 99 } } });
+    expect(res).toMatchObject({ status: 400, body: { error: 'INVALID_TAPS' } });
+  });
 
   it('ST-07 bad input is refused at the edge', async () => {
     const bad = await fetch(`${API}/reports`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' });

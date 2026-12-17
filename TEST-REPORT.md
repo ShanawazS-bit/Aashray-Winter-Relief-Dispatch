@@ -5,7 +5,17 @@ Stack `WinterReliefDispatch`, Sydney (ap-southeast-2), with WhatsApp in Meta Clo
 - Web app: https://main.dppsyjf4soul3.amplifyapp.com
 - API: https://5qh1cmf8xa.execute-api.ap-southeast-2.amazonaws.com/v1/
 
-## Result
+## Retest after the Aashray v3 changes (commit 6cfd052, redeployed 2026-12-17)
+
+| Suite | Result |
+|---|---|
+| Live system and acceptance tests | 12/12 regression passed, plus new AT-11 and AT-12 passed |
+| `npm test` (DynamoDB Local up) | 380 passed, 13 skipped |
+| Typecheck, lint, build, `cdk synth` | Pass |
+| Log scan (last 4 h, every stack log group) | No coordinates or phone numbers. Two pattern hits were X-Ray trace ids. |
+| Live web app | New bundle served (tap questions, हिन्दी switch) |
+
+## Result (first deployment)
 
 | Suite | Result |
 |---|---|
@@ -37,6 +47,8 @@ It creates [FAKE] Cognito users with random passwords that are never printed, de
 | AT-10 | A Jamshedpur report is matched to Jamshedpur supply | Pass |
 | ST-20 | The WhatsApp webhook refuses a wrong verify token, unsigned messages and forged signatures | Pass |
 | ST-21 | The WhatsApp webhook answers Meta's subscription check | Pass (after D2) |
+| AT-11 | v3 taps: a photo with nobody in shot is still dispatched; urgency 3 from no cover + wet clothes; headcount and landmark come from the taps | Pass |
+| AT-12 | Invalid taps (99 people) are refused with 400 before anything is created | Pass |
 
 Other checks, run by hand:
 
@@ -54,8 +66,9 @@ Other checks, run by hand:
 
 ## Not tested, or not passing
 
-- **Bedrock triage:** not run live. The test photos have no person in them, so Rekognition sends them to a coordinator before Bedrock is called.
+- **Bedrock triage:** removed (v3 tap triage), so nothing to test. Bedrock now only reads donor voice-note transcripts, which need real WhatsApp messages.
 - **Service worker:** wouldn't register in the embedded test browser. The server sends `sw.js` correctly; check it once in Chrome. Offline reports use IndexedDB, not the service worker.
-- **WhatsApp messages:** none sent or received yet. That needs the access token and app secret in Secrets Manager and the webhook set in Meta.
+- **WhatsApp messages:** none sent or received yet. The secret has not been changed since it was created (checked from its metadata only), so the access token and app secret are still empty and every real message is refused at the signature check. That needs them typed into Secrets Manager and the webhook set in Meta.
+- **Hindi text:** checked on screen in the browser; not reviewed by a native speaker.
 - **Staff screens:** the volunteer, coordinator and caretaker screens were covered through the API, not clicked through in a browser.
 - **Night rule:** runs in ST-05 only when the test happens between 10 PM and 6 AM IST. Unit tests cover it either way.
