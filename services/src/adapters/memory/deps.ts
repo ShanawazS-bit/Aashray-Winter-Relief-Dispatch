@@ -1,6 +1,9 @@
 import type { Clock, Deps } from '../../core/ports.js';
 import { seedSupply, seedVolunteers } from '../../seed.js';
-import { FakeDetector, FakeTriageModel, LocalWorkflow, MemoryImageStore, MockNotifier } from './local.js';
+import { onTimer } from '../../core/dispatch.js';
+import { FakeDetector, FakeTriageModel, LocalTimers, LocalWorkflow, MemoryImageStore, MockNotifier } from './local.js';
+import { StraightLineRouter } from '../../lib/routes.js';
+import { LocalCedarPolicy } from './cedarPolicy.js';
 import { MemoryRepo } from './memoryRepo.js';
 
 export class ManualClock implements Clock {
@@ -20,6 +23,9 @@ export interface MemoryDeps extends Deps {
   triageModel: FakeTriageModel;
   workflow: LocalWorkflow;
   notifier: MockNotifier;
+  policy: LocalCedarPolicy;
+  routes: StraightLineRouter;
+  timers: LocalTimers;
 }
 
 export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: string; acceptWaitMs?: number } = {}): MemoryDeps {
@@ -27,7 +33,7 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
   const repo = new MemoryRepo();
   if (opts.seed !== false) {
     for (const s of seedSupply(clock.now())) repo.supply.set(s.itemId, s);
-    for (const v of seedVolunteers()) repo.volunteers.set(v.volunteerId, v);
+    for (const v of seedVolunteers(clock.now())) repo.volunteers.set(v.volunteerId, v);
   }
   const workflow = new LocalWorkflow();
   const deps: MemoryDeps = {
@@ -37,6 +43,9 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
     triageModel: new FakeTriageModel(),
     workflow,
     notifier: new MockNotifier(),
+    policy: new LocalCedarPolicy(),
+    routes: new StraightLineRouter(),
+    timers: new LocalTimers(),
     clock,
     config: {
       pepper: 'dev-pepper-not-secret',
@@ -46,5 +55,6 @@ export function makeMemoryDeps(opts: { clock?: Clock; seed?: boolean; baseUrl?: 
     },
   };
   workflow.deps = deps;
+  deps.timers.onFire = (p) => onTimer(deps, p);
   return deps;
 }

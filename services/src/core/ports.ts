@@ -2,6 +2,8 @@ import type { Confidence } from '../lib/freshness.js';
 import type { StoredCode } from '../lib/handoffCode.js';
 import type { SupplyItem, SupplyType } from '../lib/match.js';
 import type { TicketState } from '../lib/states.js';
+import type { RouteRanker } from '../lib/routes.js';
+import type { SupplyPolicy } from '../lib/supplyPolicy.js';
 import type { CleanTriage } from '../lib/triage.js';
 
 export interface SupplyHoldRef {
@@ -49,6 +51,9 @@ export interface Ticket {
   supplyHold?: SupplyHoldRef;
   firstAcceptorId?: string;
   team?: string[];
+  /** Wave dispatch: the last wave sent, and who has been pinged (never shown to volunteers). */
+  wave?: number;
+  notifiedIds?: string[];
   nightRun?: boolean;
   taskToken?: string;
   handoff?: StoredCode;
@@ -74,6 +79,18 @@ export interface Volunteer {
   kind: 'volunteer' | 'partner_vehicle';
   activeTicketId?: string;
   fakeSeed?: boolean;
+  /**
+   * Rough area for wave dispatch: the geohash-5 cell (~4.9 km) the phone sends with each inbox
+   * load, its geohash-4 zone (partition key of the Volunteers `byArea` index) and when it was
+   * last seen. Never an exact position.
+   */
+  areaCell?: string;
+  areaZone?: string;
+  areaSeenAt?: number;
+  /** Buddy team: the paired partner. A pair accepts as one unit with one atomic write. */
+  buddyId?: string;
+  /** Wrong pairing codes entered in a row (locked at MAX_BUDDY_JOIN_FAILS). */
+  buddyJoinFails?: number;
 }
 
 export interface TicketEvent {
@@ -127,7 +144,8 @@ export interface Repo {
    */
   listOpenInCells(cells: string[], statuses?: TicketState[]): Promise<Ticket[]>;
   /** Newest first, at most `limit` (default 100), optionally only runs held at one supply item. */
-  listByStatus(statuses: TicketState[], opts?: { limit?: number; holdItemId?: string }): Promise<Ticket[]>;
+  /** queue: 'P0' only tickets queued P0; 'P2' everything else. Filtered before the limit applies. */
+  listByStatus(statuses: TicketState[], opts?: { limit?: number; holdItemId?: string; queue?: 'P0' | 'P2' }): Promise<Ticket[]>;
   /** Conditional transition. Returns the updated ticket, or undefined if the condition failed. */
   transition(args: TransitionArgs): Promise<Ticket | undefined>;
   /** Conditional field update without a status change (for example handoff attempts). */
@@ -153,8 +171,22 @@ export interface Repo {
   getVolunteer(volunteerId: string): Promise<Volunteer | undefined>;
   registerVolunteer(v: Volunteer): Promise<Volunteer>;
   listVolunteers(): Promise<Volunteer[]>;
-  /** Approved volunteers not on a run (verified only, if asked): the people to wake for a new ticket. */
-  listAvailableVolunteers(verifiedOnly: boolean): Promise<Volunteer[]>;
+  /**
+   * Approved volunteers not on a run whose rough area is in one of these geohash-4 zones and was
+   * seen since `seenSince` (verified only, if asked): the people a wave may wake.
+   */
+  listAvailableVolunteersInZones(zones: string[], opts: { verifiedOnly: boolean; seenSince: number }): Promise<Volunteer[]>;
+  /** Buddy pairing. Invites are keyed by the hashed code and expire; false if that hash is in use. */
+  createBuddyInvite(inviterId: string, codeHash: string, nowMs: number, expiresAt: number): Promise<boolean>;
+  getBuddyInvite(codeHash: string): Promise<{ inviterId: string; expiresAt: number } | undefined>;
+  /** One transaction: use up the invite and pair both, only if both are approved, unpaired and not on a run. */
+  pairVolunteers(codeHash: string, inviterId: string, joinerId: string, nowMs: number): Promise<boolean>;
+  /** Unpair both, only if they are paired with each other and neither is on a run. */
+  unpairVolunteers(a: string, b: string): Promise<boolean>;
+  /** Count a wrong code. False when the volunteer is already locked out. */
+  countBuddyJoinFailure(volunteerId: string, max: number): Promise<boolean>;
+  /** Record a volunteer's rough area (geohash-5 cell and its geohash-4 zone). */
+  setVolunteerArea(volunteerId: string, cell: string, zone: string, atMs: number): Promise<void>;
   setVolunteerApproval(volunteerId: string, approved: boolean, verified: boolean, kind: Volunteer['kind']): Promise<boolean>;
 
   listEvents(ticketId: string): Promise<TicketEvent[]>;
@@ -194,6 +226,24 @@ export interface Workflow {
 export interface Notifier {
   /** Wake-up ping only. Never contains location, images or task tokens. */
   notifyNewTicket(volunteerIds: string[], ticketId: string): Promise<void>;
+  /**
+   * Coordinator alert after an escalation. P0 (safeguarding: children, suspected trafficking)
+   * and P2 (routine: no supply, no team, invalid triage) go to separate channels. Carries only
+   * the ticket id and a reason code: no location, image, phone number or task token.
+   */
+  alertCoordinators(queue: 'P0' | 'P2', ticketId: string, reasonCode: string): Promise<void>;
+}
+
+/** One-off timers (EventBridge Scheduler on AWS). At-least-once: handlers must be idempotent. */
+export type TimerPayload =
+  | { kind: 'wave'; ticketId: string; wave: number }
+  | { kind: 'no_movement'; ticketId: string; version: number };
+
+export interface Timers {
+  /** Idempotent: setting a name that exists already is not an error. */
+  set(name: string, atMs: number, payload: TimerPayload): Promise<void>;
+  /** Idempotent: clearing a name that does not exist is not an error. */
+  clear(name: string): Promise<void>;
 }
 
 export interface Clock {
@@ -207,6 +257,11 @@ export interface Deps {
   triageModel: TriageModel;
   workflow: Workflow;
   notifier: Notifier;
+  /** Cedar: which supply a ticket may be allocated (Verified Permissions on AWS). */
+  policy: SupplyPolicy;
+  /** Travel times for ranking (Amazon Location on AWS). */
+  routes: RouteRanker;
+  timers: Timers;
   clock: Clock;
   config: {
     pepper: string;

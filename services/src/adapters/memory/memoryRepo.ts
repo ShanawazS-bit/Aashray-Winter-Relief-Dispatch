@@ -81,10 +81,11 @@ export class MemoryRepo implements Repo {
     return t && clone(t);
   }
 
-  async listByStatus(statuses: TicketState[], opts: { limit?: number; holdItemId?: string } = {}) {
+  async listByStatus(statuses: TicketState[], opts: { limit?: number; holdItemId?: string; queue?: 'P0' | 'P2' } = {}) {
     const set = new Set(statuses);
+    const inQueue = (t: Ticket) => !opts.queue || (opts.queue === 'P0') === (t.queue === 'P0');
     return [...this.tickets.values()]
-      .filter((t) => set.has(t.status) && (!opts.holdItemId || t.supplyHold?.itemId === opts.holdItemId))
+      .filter((t) => set.has(t.status) && (!opts.holdItemId || t.supplyHold?.itemId === opts.holdItemId) && inQueue(t))
       .sort((a, b) => b.createdAt - a.createdAt)
       .slice(0, opts.limit ?? 100)
       .map(clone);
@@ -191,8 +192,60 @@ export class MemoryRepo implements Repo {
     return [...this.volunteers.values()].map(clone);
   }
 
-  async listAvailableVolunteers(verifiedOnly: boolean) {
-    return [...this.volunteers.values()].filter((v) => v.approved && !v.activeTicketId && (!verifiedOnly || v.verified)).map(clone);
+  async listAvailableVolunteersInZones(zones: string[], opts: { verifiedOnly: boolean; seenSince: number }) {
+    const z = new Set(zones);
+    return [...this.volunteers.values()]
+      .filter((v) => v.areaZone && z.has(v.areaZone) && (v.areaSeenAt ?? 0) >= opts.seenSince)
+      .filter((v) => v.approved && !v.activeTicketId && (!opts.verifiedOnly || v.verified))
+      .map(clone);
+  }
+
+  invites = new Map<string, { inviterId: string; expiresAt: number }>();
+
+  async createBuddyInvite(inviterId: string, codeHash: string, nowMs: number, expiresAt: number) {
+    const existing = this.invites.get(codeHash);
+    if (existing && existing.expiresAt >= nowMs) return false;
+    this.invites.set(codeHash, { inviterId, expiresAt });
+    return true;
+  }
+
+  async getBuddyInvite(codeHash: string) {
+    const i = this.invites.get(codeHash);
+    return i && clone(i);
+  }
+
+  async pairVolunteers(codeHash: string, inviterId: string, joinerId: string, nowMs: number) {
+    const inv = this.invites.get(codeHash);
+    const a = this.volunteers.get(inviterId);
+    const b = this.volunteers.get(joinerId);
+    const free = (v?: Volunteer) => !!v && v.approved && !v.buddyId && !v.activeTicketId;
+    if (!inv || inv.inviterId !== inviterId || inv.expiresAt <= nowMs || inviterId === joinerId || !free(a) || !free(b)) return false;
+    this.invites.delete(codeHash);
+    a!.buddyId = joinerId;
+    b!.buddyId = inviterId;
+    b!.buddyJoinFails = 0;
+    return true;
+  }
+
+  async unpairVolunteers(x: string, y: string) {
+    const a = this.volunteers.get(x);
+    const b = this.volunteers.get(y);
+    if (!a || !b || a.buddyId !== y || b.buddyId !== x || a.activeTicketId || b.activeTicketId) return false;
+    delete a.buddyId;
+    delete b.buddyId;
+    return true;
+  }
+
+  async countBuddyJoinFailure(volunteerId: string, max: number) {
+    const v = this.volunteers.get(volunteerId);
+    if (!v || (v.buddyJoinFails ?? 0) >= max) return false;
+    v.buddyJoinFails = (v.buddyJoinFails ?? 0) + 1;
+    return true;
+  }
+
+  async setVolunteerArea(volunteerId: string, cell: string, zone: string, atMs: number) {
+    const v = this.volunteers.get(volunteerId);
+    if (v) Object.assign(v, { areaCell: cell, areaZone: zone, areaSeenAt: atMs });
   }
 
   async setVolunteerApproval(id: string, approved: boolean, verified: boolean, kind: Volunteer['kind']) {

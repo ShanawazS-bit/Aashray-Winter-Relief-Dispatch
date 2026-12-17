@@ -51,6 +51,9 @@ export const ROUTES: Route[] = [
 
   { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/register$/, handler: (d, r) => V.registerVolunteer(d, r.principal) },
   { group: 'volunteer', method: 'GET', pattern: /^\/volunteer\/me$/, handler: (d, r) => V.getMe(d, r.principal) },
+  { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/buddy\/invite$/, handler: (d, r) => V.buddyInvite(d, r.principal) },
+  { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/buddy\/join$/, handler: (d, r) => V.buddyJoin(d, r.principal, r.body) },
+  { group: 'volunteer', method: 'POST', pattern: /^\/volunteer\/buddy\/leave$/, handler: (d, r) => V.buddyLeave(d, r.principal) },
   { group: 'volunteer', method: 'GET', pattern: /^\/volunteer\/tickets$/, handler: (d, r) => V.listOpenTickets(d, r.principal, r.query?.near) },
   { group: 'volunteer', method: 'GET', pattern: new RegExp(`^/volunteer/tickets/${ID}$`), handler: (d, r, [id]) => V.getVolunteerTicket(d, r.principal, id!) },
   { group: 'volunteer', method: 'POST', pattern: new RegExp(`^/volunteer/tickets/${ID}/accept$`), handler: (d, r, [id]) => V.acceptTicket(d, r.principal, id!) },
@@ -63,7 +66,7 @@ export const ROUTES: Route[] = [
   { group: 'caretaker', method: 'POST', pattern: new RegExp(`^/caretaker/tickets/${ID}/code$`), handler: (d, r, [id]) => V.caretakerIssueCode(d, r.principal, id!) },
 
   { group: 'coordinator', method: 'GET', pattern: /^\/coordinator\/tickets$/, handler: (d, r) => C.coordinatorList(d, r.principal, r.query?.bbox) },
-  { group: 'coordinator', method: 'GET', pattern: /^\/coordinator\/queue$/, handler: (d, r) => C.coordinatorQueue(d, r.principal) },
+  { group: 'coordinator', method: 'GET', pattern: /^\/coordinator\/queue$/, handler: (d, r) => C.coordinatorQueue(d, r.principal, r.query?.queue) },
   { group: 'coordinator', method: 'GET', pattern: new RegExp(`^/coordinator/tickets/${ID}$`), handler: (d, r, [id]) => C.coordinatorGet(d, r.principal, id!) },
   { group: 'coordinator', method: 'POST', pattern: new RegExp(`^/coordinator/tickets/${ID}/close$`), handler: (d, r, [id]) => C.coordinatorClose(d, r.principal, id!, r.body) },
   { group: 'coordinator', method: 'POST', pattern: new RegExp(`^/coordinator/tickets/${ID}/requeue$`), handler: (d, r, [id]) => C.coordinatorRequeue(d, r.principal, id!, r.body) },

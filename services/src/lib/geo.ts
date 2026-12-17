@@ -15,6 +15,11 @@ export function dedupeCells(lat: number, lng: number): string[] {
   return [center, ...ngeohash.neighbors(center)];
 }
 
+export interface LatLng {
+  lat: number;
+  lng: number;
+}
+
 export function haversineKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
   const R = 6371;
   const toRad = (d: number) => (d * Math.PI) / 180;

@@ -1,3 +1,4 @@
+import ngeohash from 'ngeohash';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Jimp } from 'jimp';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -171,6 +172,8 @@ describe('workflow steps', () => {
 
   it('day: approved unverified volunteers are woken too', async () => {
     await call('POST', '/coordinator/volunteers/vol-fake-new/approve', { verified: false }, COORD);
+    // Waves wake volunteers by rough area: the new volunteer's app shares its ~5 km cell first.
+    await call('GET', `/volunteer/tickets?near=${ngeohash.encode(28.6139, 77.209, 5)}`, {}, { userId: 'vol-fake-new', groups: ['volunteer'] });
     await report();
     expect(d.notifier.sent.at(-1)!.volunteerIds).toContain('vol-fake-new');
   });

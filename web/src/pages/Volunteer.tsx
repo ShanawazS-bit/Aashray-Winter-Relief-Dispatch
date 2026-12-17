@@ -27,6 +27,66 @@ interface Me {
   verified?: boolean;
   kind?: string;
   activeTicketId?: string | null;
+  buddy?: { displayName: string; verified: boolean } | null;
+}
+
+/** Pair with a buddy at shift start: one shows a 6-digit code, the other types it. */
+function BuddyPanel({ me, onChange }: { me: Me; onChange: () => Promise<unknown> }) {
+  const [code, setCode] = useState<string | null>(null);
+  const [entry, setEntry] = useState('');
+  const [msg, setMsg] = useState('');
+  const run = (f: () => Promise<unknown>) => async () => {
+    setMsg('');
+    try {
+      await f();
+      await onChange();
+    } catch (e) {
+      setMsg(errorText(e));
+    }
+  };
+  if (me.buddy) {
+    return (
+      <section className="card">
+        <h2>Buddy team</h2>
+        <p>
+          Paired with <strong>{me.buddy.displayName}</strong>
+          {me.buddy.verified ? ' (verified)' : ' (not verified: daytime runs only as a pair)'}. When either of you accepts, you both go.
+        </p>
+        <button className="secondary" disabled={!!me.activeTicketId} onClick={run(() => api('POST', '/volunteer/buddy/leave'))}>
+          End pairing
+        </button>
+        {msg && <p className="error">{msg}</p>}
+      </section>
+    );
+  }
+  return (
+    <section className="card">
+      <h2>Buddy team</h2>
+      <p className="hint">Going out with someone? Pair up so one accept sends you both. At night both of you must be verified.</p>
+      {code ? (
+        <p>
+          Show your buddy this code: <strong className="code">{code}</strong> (valid 10 minutes)
+        </p>
+      ) : (
+        <button className="secondary" onClick={run(async () => setCode((await api<{ code: string }>('POST', '/volunteer/buddy/invite')).code))}>
+          Show a pairing code
+        </button>
+      )}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run(() => api('POST', '/volunteer/buddy/join', { code: entry }))();
+        }}
+      >
+        <label>
+          Or enter your buddy's code{' '}
+          <input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={entry} onChange={(e) => setEntry(e.target.value.replace(/\D/g, ''))} />
+        </label>
+        <button type="submit" disabled={entry.length !== 6}>Pair</button>
+      </form>
+      {msg && <p className="error">{msg}</p>}
+    </section>
+  );
 }
 
 export const supplyLabel = (t: TicketPreview['supplyType']) => (t === 'shelter_bed' ? 'Shelter bed' : t === 'blanket_bundle' ? 'Blanket bundle' : '—');
@@ -102,6 +162,7 @@ export default function Volunteer() {
           {me?.kind === 'partner_vehicle' && ' Partner vehicle: you can take night runs alone.'}
         </p>
       )}
+      {approved && meNow.data && <BuddyPanel me={meNow.data} onChange={meNow.refresh} />}
       {active && (
         <section className="card active">
           <h2>Your current run</h2>

@@ -4,6 +4,7 @@ import { hashToken } from '../lib/handoffCode.js';
 import { log } from '../lib/log.js';
 import { reporterView, type ReporterView } from '../lib/states.js';
 import { HttpError } from './errors.js';
+import { alertCoordinators } from './pipeline.js';
 import type { Deps, Ticket } from './ports.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -69,7 +70,7 @@ export async function submitReport(deps: Deps, body: SubmitBody): Promise<{ repo
       // The duplicate's photo is never read by anyone: delete it now.
       await deps.images.delete(rawKey(reportId));
       if (target.status === 'stale') {
-        await deps.repo.transition({
+        const reopened = await deps.repo.transition({
           ticketId: target.ticketId,
           from: ['stale'],
           to: 'escalated',
@@ -77,6 +78,7 @@ export async function submitReport(deps: Deps, body: SubmitBody): Promise<{ repo
           event: { actorRole: 'reporter', actorPseudoId: 'reporter', reasonCode: 'STALE_RECONFIRMED' },
           nowMs: now,
         });
+        if (reopened) await alertCoordinators(deps, 'P2', target.ticketId, 'STALE_RECONFIRMED');
       }
       log.info('report merged', { ticketId: target.ticketId, reportId });
       return { reportId };

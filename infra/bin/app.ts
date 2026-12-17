@@ -11,6 +11,7 @@ new DispatchStack(app, 'WinterReliefDispatch', {
   webOrigins: ctx('webOrigins') ?? [],
   handoffCodeDigits: Number(ctx('handoffCodeDigits') ?? 6),
   acceptWaitMinutes: Number(ctx('acceptWaitMinutes') ?? 15),
+  alertEmail: ctx('alertEmail') || undefined,
   createGuardrail: ctx('createGuardrail') !== 'false' && ctx('createGuardrail') !== false,
   description: 'Winter Relief Dispatch (hackathon). All shelters, volunteers and supplies are fake seed data.',
 });

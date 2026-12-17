@@ -4,6 +4,7 @@ import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectComm
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { SFNClient, SendTaskSuccessCommand, StartExecutionCommand, ExecutionAlreadyExists } from '@aws-sdk/client-sfn';
+import { PublishCommand, SNSClient } from '@aws-sdk/client-sns';
 import { log } from '../../lib/log.js';
 import { TRIAGE_PROMPT } from '../../lib/triage.js';
 import type { Box, Detector, ImageStore, Notifier, TriageModel, Workflow } from '../../core/ports.js';
@@ -134,7 +135,36 @@ export class SfnWorkflow implements Workflow {
  * in-app list (polling). Real SNS SMS needs DLT registration in India and explicit approval.
  */
 export class LogNotifier implements Notifier {
+  /** Topic ARNs per queue; a queue without one only logs. */
+  constructor(
+    private readonly topics: Partial<Record<'P0' | 'P2', string>> = {},
+    private readonly sns = new SNSClient({}),
+  ) {}
+
   async notifyNewTicket(volunteerIds: string[], ticketId: string) {
     log.info('notify (mock)', { ticketId, count: volunteerIds.length });
+  }
+
+  async alertCoordinators(queue: 'P0' | 'P2', ticketId: string, reasonCode: string) {
+    const TopicArn = this.topics[queue];
+    if (!TopicArn) {
+      log.warn('coordinator alert (no topic)', { queue, ticketId, reasonCode });
+      return;
+    }
+    // Topics have email subscriptions only (no SMS). The text has no location or personal data.
+    await this.sns.send(
+      new PublishCommand({
+        TopicArn,
+        Subject: queue === 'P0' ? 'P0 safeguarding: coordinator needed now' : 'P2: ticket needs a coordinator',
+        Message: [
+          `Queue: ${queue}`,
+          `Reason: ${reasonCode}`,
+          `Ticket: ${ticketId}`,
+          '',
+          'Open the coordinator console to act. Details and location are shown only there.',
+          queue === 'P0' ? 'Safeguarding: follow the official helpline steps (Childline 1098, police 112). Do not dispatch volunteers.' : '',
+        ].join('\n'),
+      }),
+    );
   }
 }

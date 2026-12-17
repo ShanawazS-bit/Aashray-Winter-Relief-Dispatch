@@ -69,9 +69,11 @@ export async function coordinatorList(deps: Deps, p: Principal | undefined, bbox
 }
 
 /** Statewide tickets that need a coordinator (escalated or stale), newest first, capped. */
-export async function coordinatorQueue(deps: Deps, p: Principal | undefined) {
+export async function coordinatorQueue(deps: Deps, p: Principal | undefined, queue?: string) {
   requireGroup(p, 'coordinator');
-  const tickets = await deps.repo.listByStatus(ATTENTION_STATES, { limit: QUEUE_LIMIT });
+  if (queue !== undefined && queue !== 'P0' && queue !== 'P2') throw new HttpError(400, 'INVALID_QUEUE');
+  // P0 is safeguarding only. Everything else needing a coordinator (including stale tickets) is P2.
+  const tickets = await deps.repo.listByStatus(ATTENTION_STATES, { limit: QUEUE_LIMIT, queue: queue as 'P0' | 'P2' | undefined });
   return tickets.sort(byUrgency).map((t) => view(deps, t));
 }
 

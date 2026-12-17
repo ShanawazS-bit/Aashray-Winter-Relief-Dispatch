@@ -133,6 +133,8 @@ export async function startDevServer(opts: { port?: number; acceptWaitMs?: numbe
   (deps as { detector: unknown }).detector = new DevDetector();
   (deps as { clock: { now(): number } }).clock = { now: () => Date.now() + clockOffset };
   const sweeper = opts.sweep === false ? undefined : setInterval(() => void sweepExpiredHolds(deps), 60_000).unref();
+  // Waves and no-movement timers (EventBridge Scheduler on AWS).
+  const ticker = opts.sweep === false ? undefined : setInterval(() => void deps.timers.runDue(deps.clock.now()), 5_000).unref();
 
   return {
     server,
@@ -142,6 +144,7 @@ export async function startDevServer(opts: { port?: number; acceptWaitMs?: numbe
     close: () =>
       new Promise((resolve, reject) => {
         if (sweeper) clearInterval(sweeper);
+        if (ticker) clearInterval(ticker);
         server.close((e) => (e ? reject(e) : resolve()));
       }),
   };

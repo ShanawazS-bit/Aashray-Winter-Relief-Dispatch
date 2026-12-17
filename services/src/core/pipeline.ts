@@ -2,15 +2,20 @@ import { freshness } from '../lib/freshness.js';
 import { zonesAround } from '../lib/geo.js';
 import { log } from '../lib/log.js';
 import { rankSupply } from '../lib/match.js';
-import { estimateRunMs, isNightRun } from '../lib/nightRule.js';
+import { rankByTravel } from '../lib/routes.js';
+import { isNightRun } from '../lib/nightRule.js';
 import type { TicketState } from '../lib/states.js';
 import { decideRoute, parseModelJson, priorityScore, validateTriage } from '../lib/triage.js';
+import { sendWave } from './dispatch.js';
 import { StepError } from './errors.js';
 import type { Deps, Ticket } from './ports.js';
 
 export type StepResult = { next: 'continue' | 'stop' };
 
 export const blurredKey = (ticketId: string) => `blurred/${ticketId}.jpg`;
+
+/** A run: travel there at the routed (or estimated) time, plus 30 minutes for the handoff. */
+export const runMs = (travelSeconds: number) => travelSeconds * 1000 + 30 * 60_000;
 
 /** Escalation retries after losing a conditional-write race before giving up. */
 export const ESCALATE_ATTEMPTS = 5;
@@ -24,6 +29,18 @@ async function mustGet(deps: Deps, ticketId: string): Promise<Ticket> {
 
 /** Non-terminal states the system may escalate from. Assigned runs are only escalated by the hold sweeper or a withdraw. */
 const ESCALATABLE: TicketState[] = ['received', 'triaged', 'matching', 'pending_second_accept', 'stale'];
+
+/**
+ * Tell coordinators. Best effort: the escalation is already recorded and the ticket shows
+ * in the queue, so a failed alert is logged, never allowed to undo or repeat the escalation.
+ */
+export async function alertCoordinators(deps: Deps, queue: 'P0' | 'P2', ticketId: string, reasonCode: string) {
+  try {
+    await deps.notifier.alertCoordinators(queue, ticketId, reasonCode);
+  } catch (e) {
+    log.error('coordinator alert failed', { ticketId, queue, error: (e as Error).name });
+  }
+}
 
 export async function escalate(
   deps: Deps,
@@ -53,6 +70,7 @@ export async function escalate(
       // Only after the status change succeeded: return any held supply to stock.
       await deps.repo.releaseHold(ticketId);
       log.warn('ticket escalated', { ticketId, reason });
+      await alertCoordinators(deps, queue, ticketId, reason);
       return true;
     }
   }
@@ -179,12 +197,26 @@ export async function matchStep(deps: Deps, ticketId: string): Promise<StepResul
   // Only the 3x3 block of zones around the ticket (>= 19.5 km each way, more than MAX_MATCH_KM),
   // and only stock the index says is dispatchable. rankSupply re-checks eligibility in code.
   const nearby = await deps.repo.listSupplyInZones(zonesAround(t.lat, t.lng), { dispatchableAt: now });
-  const ranked = rankSupply(nearby, { lat: t.lat, lng: t.lng, headcount }, now);
+  // Code checks the hard stock facts first; Cedar policies then decide (both must allow).
+  const prefiltered = rankSupply(nearby, { lat: t.lat, lng: t.lng, headcount }, now);
+  let decisions: boolean[];
+  try {
+    decisions = await deps.policy.allowed(
+      { ticketId, headcount, safeguarding: t.safeguarding, nightRun: false },
+      prefiltered,
+      now,
+    );
+  } catch {
+    throw new StepError('POLICY_UNAVAILABLE'); // fail closed: a coordinator decides instead
+  }
+  const allowed = prefiltered.filter((_, i) => decisions[i] === true);
+  // Amazon Location orders what Cedar allowed: beds first, then by road travel time.
+  const ranked = await rankByTravel(deps.routes, t, allowed, (reason) => log.warn('ranking by straight line', { ticketId, reason }));
   const holdExpires = now + deps.config.acceptWaitMs + 5 * 60_000;
 
   for (const c of ranked) {
     if (!(await deps.repo.holdSupply(c.item.itemId, ticketId, c.quantity, holdExpires))) continue;
-    const night = isNightRun(now, now + estimateRunMs(c.distanceKm));
+    const night = isNightRun(now, now + runMs(c.leg.seconds));
     const updated = await deps.repo.transition({
       ticketId,
       from: ['triaged'],
@@ -218,7 +250,8 @@ export async function matchStep(deps: Deps, ticketId: string): Promise<StepResul
 
 /**
  * Step 4 (waitForTaskToken). The raw token is stored on the ticket and never placed in
- * a notification. Volunteers get a wake-up ping and see the ticket in their in-app list.
+ * a notification. The closest volunteers get a wake-up ping (wave 1) and see the ticket in
+ * their in-app list.
  */
 export async function awaitAcceptStep(deps: Deps, ticketId: string, taskToken: string): Promise<void> {
   for (let i = 0; i < 5; i++) {
@@ -226,11 +259,8 @@ export async function awaitAcceptStep(deps: Deps, ticketId: string, taskToken: s
     if (t.status !== 'matching') throw new StepError('NOT_MATCHING');
     const updated = await deps.repo.updateIfVersion(ticketId, t.version, { taskToken }, deps.clock.now());
     if (updated) {
-      const vols = await deps.repo.listAvailableVolunteers(t.nightRun === true);
-      await deps.notifier.notifyNewTicket(
-        vols.map((v) => v.volunteerId),
-        ticketId,
-      );
+      // Wave 1: the closest free volunteers only. The wave timer sends the next one.
+      await sendWave(deps, ticketId, 1);
       return;
     }
   }

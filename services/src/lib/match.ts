@@ -19,6 +19,8 @@ export interface SupplyItem {
   active?: boolean;
   /** Epoch ms after which the item must not be dispatched (for perishable stock). */
   safeUntil?: number;
+  /** Bed slot sharding: stock lives in this many shard items; `available` is their sum on read. */
+  shards?: number;
 }
 
 export const MAX_MATCH_KM = 12;

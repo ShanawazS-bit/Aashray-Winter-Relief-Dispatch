@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { freshness } from '../lib/freshness.js';
-import { cellCentre, haversineKm, isGeohash, NEAR_PRECISION, zonesAroundCell } from '../lib/geo.js';
-import { checkCode, generateCode, newStoredCode, pseudonymize } from '../lib/handoffCode.js';
+import { cellCentre, haversineKm, isGeohash, NEAR_PRECISION, ZONE_PRECISION, zonesAroundCell } from '../lib/geo.js';
+import { checkCode, generateCode, hashCode, newStoredCode, pseudonymize } from '../lib/handoffCode.js';
 import { decideAccept, estimateRunMs, isNightRun } from '../lib/nightRule.js';
 import type { TicketState } from '../lib/states.js';
 import { requireGroup, type Principal } from './auth.js';
 import { closeTicket } from './close.js';
 import { HttpError } from './errors.js';
+import { clearNoMovementTimer, startNoMovementTimer } from './dispatch.js';
 import { escalate } from './pipeline.js';
 import type { Deps, Ticket, Volunteer } from './ports.js';
 
@@ -70,7 +71,16 @@ export async function getMe(deps: Deps, p: Principal | undefined) {
   const who = requireGroup(p, 'volunteer');
   const v = await deps.repo.getVolunteer(who.userId);
   if (!v) return { registered: false };
-  return { registered: true, approved: v.approved, verified: v.verified, kind: v.kind, activeTicketId: v.activeTicketId ?? null };
+  const b = v.buddyId ? await deps.repo.getVolunteer(v.buddyId) : undefined;
+  return {
+    registered: true,
+    approved: v.approved,
+    verified: v.verified,
+    kind: v.kind,
+    activeTicketId: v.activeTicketId ?? null,
+    // Only the partner's display name and vetting: never their id or contact details.
+    buddy: b && b.buddyId === v.volunteerId ? { displayName: b.displayName, verified: b.verified } : null,
+  };
 }
 
 /**
@@ -78,10 +88,19 @@ export async function getMe(deps: Deps, p: Principal | undefined) {
  * their exact position; it is used for this query and not stored or logged. Reads only the
  * 3x3 block of zones around that cell from the sparse open-tickets index.
  */
+/** Rough area for wave dispatch. One write per volunteer per few minutes at most, not per poll. */
+export const AREA_REFRESH_MS = 5 * 60_000;
+async function recordArea(deps: Deps, v: Volunteer, cell: string) {
+  const now = deps.clock.now();
+  if (v.areaCell === cell && now - (v.areaSeenAt ?? 0) < AREA_REFRESH_MS) return;
+  await deps.repo.setVolunteerArea(v.volunteerId, cell, cell.slice(0, ZONE_PRECISION), now);
+}
+
 export async function listOpenTickets(deps: Deps, p: Principal | undefined, near: unknown) {
   const v = await approvedVolunteer(deps, p);
   if (!isGeohash(near, NEAR_PRECISION)) throw new HttpError(400, 'NEAR_REQUIRED');
   const me = cellCentre(near);
+  await recordArea(deps, v, near);
   const tickets = await deps.repo.listOpenInCells(zonesAroundCell(near), OPEN);
   return tickets
     .filter((t) => !t.safeguarding && !isStale(deps, t).stale && (!t.nightRun || v.verified))
@@ -138,11 +157,13 @@ export async function acceptTicket(deps: Deps, p: Principal | undefined, ticketI
   const now = deps.clock.now();
   const distanceKm = t.supplyHold ? haversineKm(t, t.supplyHold) : 5;
   const night = t.nightRun === true || isNightRun(now, now + estimateRunMs(distanceKm));
+  const buddy = await pairedBuddy(deps, v);
   const decision = decideAccept({
     night,
     current: t.status,
     firstAcceptorId: t.firstAcceptorId,
     acceptor: { volunteerId: v.volunteerId, kind: v.kind, verified: v.verified },
+    buddy: buddy && { volunteerId: buddy.volunteerId, kind: buddy.kind, verified: buddy.verified },
   });
   if (decision.outcome === 'rejected') throw new HttpError(409, decision.reason);
 
@@ -168,13 +189,18 @@ export async function acceptTicket(deps: Deps, p: Principal | undefined, ticketI
     to: 'assigned',
     set: { team: decision.team, nightRun: night },
     remove: ['taskToken'],
-    claimVolunteers: [v.volunteerId],
-    event: { ...actor(deps, v.volunteerId), reasonCode: decision.team.length > 1 ? 'SECOND_ACCEPT' : night ? 'PARTNER_VEHICLE_ACCEPT' : 'ACCEPT' },
+    // One atomic write claims everyone joining now: the acceptor, plus their buddy for a pair.
+    claimVolunteers: decision.team.filter((id) => id !== t.firstAcceptorId),
+    event: {
+      ...actor(deps, v.volunteerId),
+      reasonCode: buddy ? 'PAIR_ACCEPT' : decision.team.length > 1 ? 'SECOND_ACCEPT' : night ? 'PARTNER_VEHICLE_ACCEPT' : 'ACCEPT',
+    },
     nowMs: now,
   });
   if (!updated) throw new HttpError(409, 'CONFLICT');
 
   await deps.repo.extendHold(ticketId, now + estimateRunMs(distanceKm) + 60 * 60_000);
+  await startNoMovementTimer(deps, updated);
   if (t.taskToken) await deps.workflow.sendSuccess(t.taskToken, { assigned: true });
   return { status: 'assigned' as const };
 }
@@ -222,6 +248,7 @@ export async function progressTicket(deps: Deps, p: Principal | undefined, ticke
     nowMs: deps.clock.now(),
   });
   if (!updated) throw new HttpError(409, 'CONFLICT');
+  await clearNoMovementTimer(deps, t); // the team is moving
   return { status: to };
 }
 
@@ -272,6 +299,65 @@ export async function closeByVolunteer(deps: Deps, p: Principal | undefined, tic
   const closed = await closeTicket(deps, t, outcome, { ...actor(deps, v.volunteerId), reasonCode: outcome.toUpperCase() }, { consumeSupply: false });
   if (!closed) throw new HttpError(409, 'CONFLICT');
   return { status: outcome };
+}
+
+// ---- Buddy teams (pre-paired at shift start) ----
+
+export const MAX_BUDDY_JOIN_FAILS = 5;
+/** A buddy pairing code is valid this long. */
+export const BUDDY_INVITE_TTL_MS = 10 * 60_000;
+const BUDDY_CODE_DIGITS = 6;
+const buddyHash = (deps: Deps, code: string) => hashCode(deps.config.pepper, 'buddy-invite', code);
+
+/** The partner, if the pairing is intact. A partner on a run blocks the pair from accepting. */
+async function pairedBuddy(deps: Deps, v: Volunteer): Promise<Volunteer | undefined> {
+  if (!v.buddyId) return undefined;
+  const b = await deps.repo.getVolunteer(v.buddyId);
+  if (!b || b.buddyId !== v.volunteerId || !b.approved) return undefined; // broken pairing: accept alone
+  if (b.activeTicketId) throw new HttpError(409, 'BUDDY_BUSY');
+  return b;
+}
+
+/** Create a 6-digit pairing code for a buddy to enter. Stored hashed; valid 10 minutes; single use. */
+export async function buddyInvite(deps: Deps, p: Principal | undefined) {
+  const v = await approvedVolunteer(deps, p);
+  if (v.buddyId) throw new HttpError(409, 'ALREADY_PAIRED');
+  if (v.activeTicketId) throw new HttpError(409, 'ALREADY_ON_A_RUN');
+  const now = deps.clock.now();
+  for (let i = 0; i < 5; i++) {
+    const code = generateCode(BUDDY_CODE_DIGITS);
+    if (await deps.repo.createBuddyInvite(v.volunteerId, buddyHash(deps, code), now, now + BUDDY_INVITE_TTL_MS)) {
+      return { code, expiresInMinutes: BUDDY_INVITE_TTL_MS / 60_000 };
+    }
+  }
+  throw new HttpError(503, 'TRY_AGAIN');
+}
+
+/** Enter a buddy's code. Five wrong codes lock pairing for this volunteer. */
+export async function buddyJoin(deps: Deps, p: Principal | undefined, body: Record<string, unknown>) {
+  const v = await approvedVolunteer(deps, p);
+  if (v.buddyId) throw new HttpError(409, 'ALREADY_PAIRED');
+  if ((v.buddyJoinFails ?? 0) >= MAX_BUDDY_JOIN_FAILS) throw new HttpError(429, 'TOO_MANY_ATTEMPTS');
+  const code = typeof body.code === 'string' ? body.code.trim() : '';
+  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'INVALID_CODE');
+  const now = deps.clock.now();
+  const hash = buddyHash(deps, code);
+  const invite = await deps.repo.getBuddyInvite(hash);
+  if (!invite || invite.expiresAt <= now || invite.inviterId === v.volunteerId) {
+    if (!(await deps.repo.countBuddyJoinFailure(v.volunteerId, MAX_BUDDY_JOIN_FAILS))) throw new HttpError(429, 'TOO_MANY_ATTEMPTS');
+    throw new HttpError(400, 'CODE_WRONG');
+  }
+  if (!(await deps.repo.pairVolunteers(hash, invite.inviterId, v.volunteerId, now))) throw new HttpError(409, 'CANNOT_PAIR');
+  const partner = await deps.repo.getVolunteer(invite.inviterId);
+  return { paired: true, buddy: partner ? { displayName: partner.displayName, verified: partner.verified } : null };
+}
+
+/** End the pairing (not during a run). */
+export async function buddyLeave(deps: Deps, p: Principal | undefined) {
+  const v = await approvedVolunteer(deps, p);
+  if (!v.buddyId) throw new HttpError(409, 'NOT_PAIRED');
+  if (!(await deps.repo.unpairVolunteers(v.volunteerId, v.buddyId))) throw new HttpError(409, 'CANNOT_UNPAIR');
+  return { paired: false };
 }
 
 // ---- Caretaker (shelter staff) ----

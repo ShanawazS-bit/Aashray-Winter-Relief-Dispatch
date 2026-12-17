@@ -13,6 +13,8 @@ const cancelled = () => new TransactionCanceledException({ message: 'cancelled',
 
 beforeEach(() => {
   ddb.reset();
+  // Unsharded by default; a test that needs other reads overrides this.
+  ddb.on(GetCommand).resolves({});
   repo = new DynamoRepo(tables, new DynamoDBClient({ region: 'ap-south-1' }));
 });
 
@@ -28,7 +30,8 @@ describe('DynamoRepo conditional writes', () => {
   it('reports a failed hold when the condition fails (no read-check-write)', async () => {
     ddb.on(TransactWriteCommand).rejects(cancelled());
     expect(await repo.holdSupply('shelter-1', 't1', 1, 99)).toBe(false);
-    expect(ddb.commandCalls(GetCommand)).toHaveLength(0);
+    // The only read is the shard count (configuration), never the stock it is about to change.
+    expect(ddb.commandCalls(GetCommand).map((c) => c.args[0].input.ProjectionExpression)).toEqual(['shards']);
   });
 
   it('transition conditions on status and version, claims volunteers, and writes the event atomically', async () => {
@@ -218,13 +221,26 @@ describe('DynamoRepo reads and remaining writes', () => {
     expect(ddb.commandCalls(ScanCommand)).toHaveLength(0);
   });
 
-  it('listAvailableVolunteers filters on the server: approved, free, and verified at night', async () => {
-    ddb.on(ScanCommand).resolves({ Items: [{ volunteerId: 'v1' }] });
-    await repo.listAvailableVolunteers(true);
-    await repo.listAvailableVolunteers(false);
-    const [night, day] = ddb.commandCalls(ScanCommand).map((c) => c.args[0].input.FilterExpression);
-    expect(night).toBe('approved = :t AND attribute_not_exists(activeTicketId) AND verified = :t');
-    expect(day).toBe('approved = :t AND attribute_not_exists(activeTicketId)');
+  it('available volunteers come from the byArea index per zone, filtered on the server (no scan)', async () => {
+    ddb.on(QueryCommand).resolves({ Items: [{ volunteerId: 'v1' }] });
+    await repo.listAvailableVolunteersInZones(['ttng', 'ttng', 'ttnf'], { verifiedOnly: true, seenSince: 100 });
+    await repo.listAvailableVolunteersInZones(['ttng'], { verifiedOnly: false, seenSince: 100 });
+    const calls = ddb.commandCalls(QueryCommand).map((c) => c.args[0].input);
+    expect(calls).toHaveLength(3); // duplicate zones are read once
+    expect(calls[0]).toMatchObject({ IndexName: 'byArea', KeyConditionExpression: 'areaZone = :z', ExpressionAttributeValues: { ':z': 'ttng', ':since': 100 } });
+    expect(calls[0]!.FilterExpression).toBe('approved = :t AND attribute_not_exists(activeTicketId) AND areaSeenAt >= :since AND verified = :t');
+    expect(calls[2]!.FilterExpression).toBe('approved = :t AND attribute_not_exists(activeTicketId) AND areaSeenAt >= :since');
+    expect(ddb.commandCalls(ScanCommand)).toHaveLength(0);
+  });
+
+  it('records a volunteer area only for a volunteer that exists', async () => {
+    ddb.on(UpdateCommand).resolves({});
+    await repo.setVolunteerArea('v1', 'ttnfv', 'ttnf', 5);
+    expect(ddb.commandCalls(UpdateCommand)[0]!.args[0].input).toMatchObject({
+      Key: { volunteerId: 'v1' },
+      ConditionExpression: 'attribute_exists(volunteerId)',
+      ExpressionAttributeValues: { ':c': 'ttnfv', ':z': 'ttnf', ':at': 5 },
+    });
   });
 
   it('a terminal transition removes the ticket from the open-tickets index', async () => {

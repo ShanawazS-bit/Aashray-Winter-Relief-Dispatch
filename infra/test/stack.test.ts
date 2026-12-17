@@ -103,5 +103,40 @@ describe('infrastructure rules', () => {
     t.hasResourceProperties('AWS::Cognito::UserPool', { LambdaConfig: { PostConfirmation: Match.anyValue() } });
     expect(policies).toContain('cognito-idp:AdminAddUserToGroup');
     expect(policies).not.toMatch(/cognito-idp:\*/);
+
+    // Cedar policies load into a STRICT policy store, one resource per services/policies/*.cedar file.
+    t.hasResourceProperties('AWS::VerifiedPermissions::PolicyStore', { ValidationSettings: { Mode: 'STRICT' } });
+    t.resourceCountIs('AWS::VerifiedPermissions::Policy', 3);
+    expect(policies).toContain('verifiedpermissions:IsAuthorized');
+    expect(policies).toContain('geo-routes:CalculateRouteMatrix');
+    expect(policies).toContain('::provider/default');
+    // Only the match step may ask Cedar or Amazon Location.
+    const roleNames = Object.entries(t.findResources('AWS::IAM::Policy'))
+      .filter(([, r]) => JSON.stringify(r).includes('verifiedpermissions:IsAuthorized') || JSON.stringify(r).includes('geo-routes:'))
+      .map(([id]) => id);
+    expect(roleNames.length).toBe(1);
+    expect(roleNames[0]).toMatch(/^MatchStep/);
+
+    // Timers: a Scheduler group, a role only Scheduler can assume, used only to invoke the timer Lambda.
+    t.hasResourceProperties('AWS::Scheduler::ScheduleGroup', { Name: 'wrd-timers' });
+    t.hasResourceProperties('AWS::DynamoDB::Table', { GlobalSecondaryIndexes: Match.arrayWith([Match.objectLike({ IndexName: 'byArea' })]) });
+    const timerSetters = Object.entries(t.findResources('AWS::IAM::Policy'))
+      .filter(([, r]) => JSON.stringify(r).includes('scheduler:CreateSchedule'))
+      .map(([id]) => id.replace(/ServiceRole.*$/, ''))
+      .sort();
+    expect(timerSetters).toEqual(['AwaitAcceptStep', 'VolunteerApi']);
+
+    // Alerts: two encrypted topics, no SMS, publish only by functions that escalate.
+    expect(Object.keys(t.findResources('AWS::SNS::Topic')).filter((k) => /^P[02]Alerts/.test(k))).toHaveLength(2);
+    expect(JSON.stringify(t.findResources('AWS::SNS::Subscription'))).not.toContain('"sms"');
+    const publishers = Object.entries(t.findResources('AWS::IAM::Policy'))
+      .filter(([, r]) => JSON.stringify(r).includes('sns:Publish') && JSON.stringify(r).includes('P0Alerts'))
+      .map(([id]) => id.replace(/ServiceRole.*$/, ''))
+      .sort();
+    expect(publishers).toEqual(['BlurStep', 'EscalateStep', 'HoldSweeper', 'MatchStep', 'PublicApi', 'TriageStep', 'VolunteerApi']);
+    for (const [, r] of Object.entries(t.findResources('AWS::IAM::Policy'))) {
+      const doc = JSON.stringify(r);
+      if (doc.includes('iam:PassRole')) expect(doc).toContain('scheduler.amazonaws.com');
+    }
   });
 });

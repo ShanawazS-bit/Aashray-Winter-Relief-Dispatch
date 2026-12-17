@@ -183,3 +183,47 @@ describe('hold sweeper', () => {
     expect(await sweepExpiredHolds(d)).toBe(0);
   });
 });
+
+describe('match: Cedar decides, Amazon Location orders', () => {
+  async function triaged() {
+    const id = await received();
+    await blurStep(d, id);
+    await triageStep(d, id);
+    return id;
+  }
+
+  it('an unreachable policy service fails closed: nothing is held, a coordinator decides', async () => {
+    const id = await triaged();
+    d.policy.fail = true;
+    await expect(matchStep(d, id)).rejects.toMatchObject({ name: 'POLICY_UNAVAILABLE' });
+    expect(d.repo.holds.has(id)).toBe(false);
+  });
+
+  it('supply Cedar refuses is never held, even when the code checks pass', async () => {
+    const id = await triaged();
+    let refused = '';
+    const real = d.policy.allowed.bind(d.policy);
+    vi.spyOn(d.policy, 'allowed').mockImplementation(async (t, cands, now) => {
+      const out = await real(t, cands, now);
+      refused = cands[0]!.item.itemId;
+      return out.map((v, i) => (i === 0 ? false : v));
+    });
+    await matchStep(d, id);
+    expect(d.repo.holds.get(id)!.itemId).not.toBe(refused);
+  });
+
+  it('routing down still matches, by straight line', async () => {
+    const id = await triaged();
+    d.routes.fail = true;
+    expect(await matchStep(d, id)).toEqual({ next: 'continue' });
+    expect(d.repo.holds.has(id)).toBe(true);
+  });
+
+  it('the fastest bed by road wins over a nearer one by straight line', async () => {
+    const id = await triaged();
+    const pick = d.repo.supply.get('shelter-fake-02')!; // Sarai Kale Khan: not the nearest by straight line
+    vi.spyOn(d.routes, 'travel').mockImplementation(async (_o, dests) => dests.map((x) => ({ meters: 1000, seconds: (x as { itemId?: string }).itemId === pick.itemId ? 60 : 3600 })));
+    await matchStep(d, id);
+    expect(d.repo.holds.get(id)!.itemId).toBe(pick.itemId);
+  });
+});

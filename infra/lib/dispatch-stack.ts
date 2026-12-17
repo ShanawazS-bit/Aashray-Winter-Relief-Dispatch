@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CfnOutput, Duration, RemovalPolicy, Stack, type StackProps } from 'aws-cdk-lib';
@@ -19,18 +20,21 @@ import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as schedulerTargets from 'aws-cdk-lib/aws-scheduler-targets';
 import * as secrets from 'aws-cdk-lib/aws-secretsmanager';
 import * as sns from 'aws-cdk-lib/aws-sns';
+import * as snsSubs from 'aws-cdk-lib/aws-sns-subscriptions';
 import * as sfn from 'aws-cdk-lib/aws-stepfunctions';
 import * as tasks from 'aws-cdk-lib/aws-stepfunctions-tasks';
+import * as avp from 'aws-cdk-lib/aws-verifiedpermissions';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as wafv2 from 'aws-cdk-lib/aws-wafv2';
 import * as cr from 'aws-cdk-lib/custom-resources';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import type { Construct } from 'constructs';
-import { seedSupply } from '../../services/src/seed.js';
+import { seedSupplyRows } from '../../services/src/seed.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..', '..');
 const HANDLERS = path.join(ROOT, 'services', 'src', 'handlers');
+const POLICIES = path.join(ROOT, 'services', 'policies');
 
 export interface DispatchStackProps extends StackProps {
   /** Cross-region inference profile or model ID. Region-dependent: keep in config. */
@@ -42,6 +46,8 @@ export interface DispatchStackProps extends StackProps {
   handoffCodeDigits: number;
   acceptWaitMinutes: number;
   createGuardrail: boolean;
+  /** Optional coordinator email for P0 and P2 alerts (SNS email; never SMS). Confirm the subscription by email. */
+  alertEmail?: string;
 }
 
 export class DispatchStack extends Stack {
@@ -109,7 +115,14 @@ export class DispatchStack extends Stack {
       partitionKey: { name: 'zone', type: ddb.AttributeType.STRING },
       sortKey: { name: 'itemId', type: ddb.AttributeType.STRING },
     });
-    const volunteers = new ddb.Table(this, 'Volunteers', { ...tableDefaults, partitionKey: { name: 'volunteerId', type: ddb.AttributeType.STRING } });
+    // TTL clears expired buddy pairing invites (the code also checks expiry: TTL can lag).
+    const volunteers = new ddb.Table(this, 'Volunteers', { ...tableDefaults, partitionKey: { name: 'volunteerId', type: ddb.AttributeType.STRING }, timeToLiveAttribute: 'ttl' });
+    // Wave dispatch: free volunteers by rough area (geohash-4 of the ~5 km cell their app sends).
+    volunteers.addGlobalSecondaryIndex({
+      indexName: 'byArea',
+      partitionKey: { name: 'areaZone', type: ddb.AttributeType.STRING },
+      sortKey: { name: 'volunteerId', type: ddb.AttributeType.STRING },
+    });
     const events = new ddb.Table(this, 'Events', {
       ...tableDefaults,
       partitionKey: { name: 'ticketId', type: ddb.AttributeType.STRING },
@@ -117,18 +130,20 @@ export class DispatchStack extends Stack {
     });
 
     // ALL FAKE SEED DATA, labelled [FAKE]. Written once on stack create.
-    seedSupply(Date.now()).forEach((item, i) => {
-      new cr.AwsCustomResource(this, `SeedSupply${i}`, {
+    // Sharded shelters add one row per shard. BatchWriteItem takes at most 25 rows a call.
+    const seedRows = seedSupplyRows(Date.now());
+    for (let i = 0; i < seedRows.length; i += 25) {
+      new cr.AwsCustomResource(this, `SeedSupplyBatch${i / 25}`, {
         onCreate: {
           service: 'DynamoDB',
-          action: 'putItem',
-          parameters: { TableName: supply.tableName, Item: marshall({ pk: item.itemId, ...item }) },
-          physicalResourceId: cr.PhysicalResourceId.of(`seed-${item.itemId}`),
+          action: 'batchWriteItem',
+          parameters: { RequestItems: { [supply.tableName]: seedRows.slice(i, i + 25).map((row) => ({ PutRequest: { Item: marshall(row) } })) } },
+          physicalResourceId: cr.PhysicalResourceId.of(`seed-supply-${i / 25}`),
         },
         policy: cr.AwsCustomResourcePolicy.fromSdkCalls({ resources: [supply.tableArn] }),
         installLatestAwsSdk: false,
       });
-    });
+    }
 
     // ---------- Images ----------
     const bucket = new s3.Bucket(this, 'Images', {
@@ -235,7 +250,28 @@ export class DispatchStack extends Stack {
     // Workflow steps
     const blurFn = fn('BlurStep', 'steps.ts', 'blur', { memorySize: 1536, timeout: Duration.seconds(60) });
     const triageFn = fn('TriageStep', 'steps.ts', 'triage', { timeout: Duration.seconds(60), environment: { BEDROCK_MODEL_ID: modelParam.stringValue, ...guardrailEnv } });
-    const matchFn = fn('MatchStep', 'steps.ts', 'match');
+    // ---------- Cedar (Verified Permissions): which supply a ticket may be allocated ----------
+    // The same files the local Cedar engine runs in dev and tests. STRICT: a policy that does not
+    // match the schema fails the deploy instead of failing at 2 AM.
+    const policyStore = new avp.CfnPolicyStore(this, 'SupplyPolicies', {
+      description: 'Winter Relief Dispatch: supply allocation rules (fake seed data only)',
+      validationSettings: { mode: 'STRICT' },
+      schema: { cedarJson: JSON.stringify(JSON.parse(readFileSync(path.join(POLICIES, 'schema.cedarschema.json'), 'utf8'))) },
+    });
+    for (const file of readdirSync(POLICIES).filter((f) => f.endsWith('.cedar')).sort()) {
+      const id = file.replace(/\.cedar$/, '');
+      new avp.CfnPolicy(this, `Policy-${id}`, {
+        policyStoreId: policyStore.attrPolicyStoreId,
+        definition: { static: { description: id, statement: readFileSync(path.join(POLICIES, file), 'utf8') } },
+      });
+    }
+
+    const matchFn = fn('MatchStep', 'steps.ts', 'match', { environment: { POLICY_STORE_ID: policyStore.attrPolicyStoreId } });
+    // BatchIsAuthorized has no IAM action of its own: it is authorized as IsAuthorized.
+    matchFn.addToRolePolicy(new iam.PolicyStatement({ actions: ['verifiedpermissions:IsAuthorized'], resources: [policyStore.attrArn] }));
+    matchFn.addToRolePolicy(
+      new iam.PolicyStatement({ actions: ['geo-routes:CalculateRouteMatrix'], resources: [`arn:aws:geo-routes:${this.region}::provider/default`] }),
+    );
     const awaitFn = fn('AwaitAcceptStep', 'steps.ts', 'awaitAccept');
     const escalateFn = fn('EscalateStep', 'steps.ts', 'escalate');
 
@@ -262,7 +298,7 @@ export class DispatchStack extends Stack {
       supply.grantReadWriteData(f);
     }
     tickets.grantReadWriteData(awaitFn);
-    volunteers.grantReadData(awaitFn);
+    volunteers.grantReadData(awaitFn); // includes the byArea index
     tickets.grantReadWriteData(publicFn);
     events.grantWriteData(publicFn);
     tickets.grantReadWriteData(caretakerFn);
@@ -365,6 +401,55 @@ export class DispatchStack extends Stack {
     }
     volunteerFn.addEnvironment('STATE_MACHINE_ARN', machine.stateMachineArn);
     machine.grantTaskResponse(volunteerFn);
+
+    // ---------- Coordinator alerts: P0 (safeguarding, act now) and P2 (routine) on separate topics ----------
+    // Own key, so publishers get no access to the image key. Messages carry no location or personal data.
+    const alertKey = new kms.Key(this, 'AlertKey', { enableKeyRotation: true, description: 'Coordinator alert topics', removalPolicy: RemovalPolicy.DESTROY });
+    const p0 = new sns.Topic(this, 'P0Alerts', { displayName: 'WRD P0 safeguarding', masterKey: alertKey });
+    const p2 = new sns.Topic(this, 'P2Alerts', { displayName: 'WRD P2 coordinator queue', masterKey: alertKey });
+    if (props.alertEmail) for (const t of [p0, p2]) t.addSubscription(new snsSubs.EmailSubscription(props.alertEmail));
+    // Every function that can escalate a ticket.
+    for (const f of [blurFn, triageFn, matchFn, escalateFn, sweepFn, volunteerFn, publicFn]) {
+      f.addEnvironment('P0_TOPIC_ARN', p0.topicArn);
+      f.addEnvironment('P2_TOPIC_ARN', p2.topicArn);
+      p0.grantPublish(f);
+      p2.grantPublish(f);
+    }
+
+    // ---------- One-off timers (EventBridge Scheduler): dispatch wave 2, 20-minute no-movement ----------
+    const timerGroup = new scheduler.ScheduleGroup(this, 'Timers', { scheduleGroupName: 'wrd-timers' });
+    // A fixed name lets the timer setters build its ARN without referencing the function, which
+    // would close a loop (await step -> timer Lambda -> state machine -> await step).
+    const timerFnName = `${this.stackName}-timers`.slice(0, 64);
+    const timerFnArn = `arn:aws:lambda:${this.region}:${this.account}:function:${timerFnName}`;
+    const timerFn = fn('TimerHandler', 'timers.ts', 'handler', { functionName: timerFnName, environment: { STATE_MACHINE_ARN: machine.stateMachineArn } });
+    for (const t of [tickets, volunteers, supply]) t.grantReadWriteData(timerFn);
+    events.grantWriteData(timerFn);
+    machine.grantStartExecution(timerFn); // a no-movement re-queue resumes the workflow at Match
+    const schedulerRole = new iam.Role(this, 'TimerInvokeRole', {
+      assumedBy: new iam.ServicePrincipal('scheduler.amazonaws.com', { conditions: { StringEquals: { 'aws:SourceAccount': this.account } } }),
+      description: 'Lets EventBridge Scheduler invoke the timer Lambda, and nothing else',
+    });
+    schedulerRole.addToPolicy(new iam.PolicyStatement({ actions: ['lambda:InvokeFunction'], resources: [timerFnArn] }));
+    // Only these functions set or clear timers. The timer Lambda itself never does.
+    for (const f of [awaitFn, volunteerFn]) {
+      f.addEnvironment('TIMER_GROUP', timerGroup.scheduleGroupName);
+      f.addEnvironment('TIMER_TARGET_ARN', timerFnArn);
+      f.addEnvironment('TIMER_ROLE_ARN', schedulerRole.roleArn);
+      f.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['scheduler:CreateSchedule', 'scheduler:DeleteSchedule'],
+          resources: [`arn:aws:scheduler:${this.region}:${this.account}:schedule/${timerGroup.scheduleGroupName}/*`],
+        }),
+      );
+      f.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ['iam:PassRole'],
+          resources: [schedulerRole.roleArn],
+          conditions: { StringEquals: { 'iam:PassedToService': 'scheduler.amazonaws.com' } },
+        }),
+      );
+    }
 
     // Supply holds expire and release (EventBridge Scheduler).
     new scheduler.Schedule(this, 'HoldSweep', {
@@ -493,5 +578,7 @@ export class DispatchStack extends Stack {
     new CfnOutput(this, 'VolunteersTable', { value: volunteers.tableName });
     new CfnOutput(this, 'StateMachineArn', { value: machine.stateMachineArn });
     new CfnOutput(this, 'OpsAlertsTopic', { value: alerts.topicArn });
+    new CfnOutput(this, 'P0AlertsTopic', { value: p0.topicArn });
+    new CfnOutput(this, 'P2AlertsTopic', { value: p2.topicArn });
   }
 }

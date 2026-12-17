@@ -121,6 +121,12 @@ To remove everything:
 cd infra && npx cdk destroy
 ```
 
-## Not built yet (Tier 2 and 3)
+## Built in Tier 2
 
-Cedar via Verified Permissions (the `isEligible` seam is ready), Amazon Location ranking, wave dispatch, buddy teams, split P0/P2 alert routing, WebSocket live updates, CloudWatch RUM, food rescue, voice notes.
+Cedar supply rules in Verified Permissions, Amazon Location road-time ranking, wave dispatch (closest 5, then the next 10 after 90 s), buddy teams, separate P0/P2 coordinator alerts (SNS email), bed slot sharding for large shelters, and the 20-minute no-movement timer. See `architecture.md`.
+
+Optional: `npx cdk deploy -c alertEmail=you@example.org` subscribes an address to both alert topics (confirm by email).
+
+## Not built yet
+
+WebSocket live updates, CloudWatch RUM, food rescue, voice notes (Tier 3).

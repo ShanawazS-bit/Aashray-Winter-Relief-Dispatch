@@ -69,6 +69,8 @@ Gotchas
 * API views must strip rawImageKey, taskToken and handoff hashes. The coordinator view once leaked rawImageKey.
 * Vitest pulls its own Vite version: keep web/vite.config.ts out of web's tsc include.
 * Events sort key is the ticket version (vNNNNNNNNNN), not the timestamp: same-millisecond changes listed out of order. The in-memory repo hides this, so test against DynamoDB Local.
+* Filter a queue (P0, a shelter) in the query, before any cap. Filtering a capped list let newer P2 tickets hide a P0.
+* CDK: a workflow-step Lambda that sets timers must not reference the timer Lambda, which references the state machine (a cycle). Build the ARN from a fixed function name.
 * DynamoDB: always loop LastEvaluatedKey (Limit applies before FilterExpression, so one page is never the whole answer). Never fetch a whole table for a map, match or inbox: query a geo index by zone or viewport.
 PWA
 * Camera: <input type="file" accept="image/*" capture="environment">, not getUserMedia.

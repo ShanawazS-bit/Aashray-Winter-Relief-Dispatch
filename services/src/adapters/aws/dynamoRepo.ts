@@ -14,6 +14,7 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import { ZONE_PRECISION } from '../../lib/geo.js';
 import { log } from '../../lib/log.js';
+import { planAcrossShards, shardKey, type ShardTake } from '../../lib/shards.js';
 import type { SupplyItem } from '../../lib/match.js';
 import { ACTIVE_STATES, TERMINAL_STATES, type TicketState } from '../../lib/states.js';
 import type { CreateResult, ReportRecord, Repo, Ticket, TicketEvent, TransitionArgs, Volunteer } from '../../core/ports.js';
@@ -29,6 +30,8 @@ export interface Tables {
 
 const HOLD = 'HOLD#';
 /** Upper bound on pages per call, so one request cannot run away with a Lambda's time budget. */
+const INVITE = 'INVITE#';
+
 /** Zero-padded so string order is numeric order. */
 export const eventSortKey = (version: number) => `v${String(version).padStart(10, '0')}`;
 
@@ -166,8 +169,19 @@ export class DynamoRepo implements Repo {
     return [...byId.values()];
   }
 
-  async listByStatus(statuses: TicketState[], opts: { limit?: number; holdItemId?: string } = {}) {
+  async listByStatus(statuses: TicketState[], opts: { limit?: number; holdItemId?: string; queue?: 'P0' | 'P2' } = {}) {
     const limit = opts.limit ?? 100;
+    const filters: string[] = [];
+    const values: Record<string, unknown> = {};
+    if (opts.holdItemId) {
+      filters.push('supplyHold.itemId = :h');
+      values[':h'] = opts.holdItemId;
+    }
+    if (opts.queue) {
+      // queueAll keeps paging until `limit` matches, so the filter never hides older P0 tickets.
+      filters.push(opts.queue === 'P0' ? '#q = :p0' : '(attribute_not_exists(#q) OR #q <> :p0)');
+      values[':p0'] = 'P0';
+    }
     const pages = await Promise.all(
       statuses.map((st) =>
         this.queryAll(
@@ -176,9 +190,9 @@ export class DynamoRepo implements Repo {
             IndexName: 'byStatus',
             KeyConditionExpression: '#st = :s',
             ScanIndexForward: false,
-            ...(opts.holdItemId && { FilterExpression: 'supplyHold.itemId = :h' }),
-            ExpressionAttributeNames: { '#st': 'status' },
-            ExpressionAttributeValues: { ':s': st, ...(opts.holdItemId && { ':h': opts.holdItemId }) },
+            ...(filters.length && { FilterExpression: filters.join(' AND ') }),
+            ExpressionAttributeNames: { '#st': 'status', ...(opts.queue && { '#q': 'queue' }) },
+            ExpressionAttributeValues: { ':s': st, ...values },
           },
           limit,
         ),
@@ -368,17 +382,103 @@ export class DynamoRepo implements Repo {
           IndexName: 'byZone',
           KeyConditionExpression: '#z = :z',
           ...(now !== undefined && {
-            FilterExpression: 'available > :zero AND (attribute_not_exists(active) OR active = :t) AND (attribute_not_exists(safeUntil) OR safeUntil > :now)',
+            // Sharded parents hold no stock themselves (available 0): keep them and sum their shards.
+            FilterExpression:
+              '(available > :zero OR attribute_exists(shards)) AND (attribute_not_exists(active) OR active = :t) AND (attribute_not_exists(safeUntil) OR safeUntil > :now)',
           }),
           ExpressionAttributeNames: { '#z': 'zone' },
           ExpressionAttributeValues: { ':z': z, ...(now !== undefined && { ':zero': 0, ':t': true, ':now': now }) },
         }),
       ),
     );
-    return pages.flat().map((i) => strip<SupplyItem>(i)!);
+    const items = pages.flat().map((i) => strip<SupplyItem>(i)!);
+    // Sharded shelters: stock is the sum of their shards (a hint for matching; holds are conditional).
+    await Promise.all(
+      items
+        .filter((i) => i.shards)
+        .map(async (i) => {
+          i.available = (await this.shardCounts(i.itemId, i.shards!)).reduce((a, b) => a + b, 0);
+        }),
+    );
+    return now === undefined ? items : items.filter((i) => i.available > 0);
+  }
+
+  private async shardCounts(itemId: string, n: number): Promise<number[]> {
+    const rows = await Promise.all(
+      Array.from({ length: n }, (_, k) => this.doc.send(new GetCommand({ TableName: this.t.supply, Key: { pk: shardKey(itemId, k) }, ProjectionExpression: 'available' }))),
+    );
+    return rows.map((r) => (r.Item?.available as number | undefined) ?? 0);
+  }
+
+  /** One transaction: take from the given shards (each conditional) and create the hold. */
+  private async holdFromShards(itemId: string, ticketId: string, quantity: number, expiresAt: number, takes: ShardTake[]): Promise<'ok' | 'no_stock' | 'held'> {
+    // A conflict with a concurrent transaction is not "no stock": retry the same take, briefly.
+    for (let attempt = 0; ; attempt++) {
+      const r = await this.tryHoldFromShards(itemId, ticketId, quantity, expiresAt, takes);
+      if (r !== 'conflict' || attempt >= 4) return r === 'conflict' ? 'no_stock' : r;
+      await new Promise((ok) => setTimeout(ok, 5 + Math.random() * 20 * (attempt + 1)));
+    }
+  }
+
+  private async tryHoldFromShards(itemId: string, ticketId: string, quantity: number, expiresAt: number, takes: ShardTake[]): Promise<'ok' | 'no_stock' | 'held' | 'conflict'> {
+    try {
+      await this.doc.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Put: {
+                TableName: this.t.supply,
+                Item: { pk: `${HOLD}${ticketId}`, ticketId, itemId, quantity, expiresAt, allocation: takes },
+                ConditionExpression: 'attribute_not_exists(pk)',
+              },
+            },
+            ...takes.map(({ k, q }) => ({
+              Update: {
+                TableName: this.t.supply,
+                Key: { pk: shardKey(itemId, k) },
+                UpdateExpression: 'SET available = available - :q',
+                ConditionExpression: 'available >= :q',
+                ExpressionAttributeValues: { ':q': q },
+              },
+            })),
+          ],
+        }),
+      );
+      return 'ok';
+    } catch (e) {
+      if (e instanceof TransactionCanceledException) {
+        const codes = (e.CancellationReasons ?? []).map((r) => r.Code);
+        // Item 0 is the hold: if that failed, this ticket already has one.
+        if (codes[0] === 'ConditionalCheckFailed') return 'held';
+        if (codes.includes('ConditionalCheckFailed')) return 'no_stock';
+        return 'conflict';
+      }
+      throw e;
+    }
+  }
+
+  private async holdSharded(itemId: string, n: number, ticketId: string, quantity: number, expiresAt: number) {
+    // Try single shards from a random start, so concurrent holds land on different items.
+    const start = Math.floor(Math.random() * n);
+    for (let i = 0; i < n; i++) {
+      const r = await this.holdFromShards(itemId, ticketId, quantity, expiresAt, [{ k: (start + i) % n, q: quantity }]);
+      if (r !== 'no_stock') return r === 'ok';
+    }
+    // No single shard has enough (for example a family of 4): take from several, all or nothing.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const plan = planAcrossShards(await this.shardCounts(itemId, n), quantity, start);
+      if (!plan) return false;
+      const r = await this.holdFromShards(itemId, ticketId, quantity, expiresAt, plan);
+      if (r !== 'no_stock') return r === 'ok';
+    }
+    return false;
   }
 
   async holdSupply(itemId: string, ticketId: string, quantity: number, expiresAt: number) {
+    // The shard count is configuration, not stock: reading it first is not a read-check-write.
+    const cfg = await this.doc.send(new GetCommand({ TableName: this.t.supply, Key: { pk: itemId }, ProjectionExpression: 'shards' }));
+    const n = cfg.Item?.shards as number | undefined;
+    if (n) return this.holdSharded(itemId, n, ticketId, quantity, expiresAt);
     try {
       await this.doc.send(
         new TransactWriteCommand({
@@ -411,7 +511,7 @@ export class DynamoRepo implements Repo {
 
   private async getHold(ticketId: string) {
     const r = await this.doc.send(new GetCommand({ TableName: this.t.supply, Key: { pk: `${HOLD}${ticketId}` }, ConsistentRead: true }));
-    return r.Item as { itemId: string; quantity: number; expiresAt: number } | undefined;
+    return r.Item as { itemId: string; quantity: number; expiresAt: number; allocation?: ShardTake[] } | undefined;
   }
 
   async releaseHold(ticketId: string) {
@@ -422,14 +522,15 @@ export class DynamoRepo implements Repo {
         new TransactWriteCommand({
           TransactItems: [
             { Delete: { TableName: this.t.supply, Key: { pk: `${HOLD}${ticketId}` }, ConditionExpression: 'attribute_exists(pk)' } },
-            {
+            // A sharded hold gives back exactly what it took, to the shards it took it from.
+            ...(h.allocation ?? [{ k: -1, q: h.quantity }]).map(({ k, q }) => ({
               Update: {
                 TableName: this.t.supply,
-                Key: { pk: h.itemId },
+                Key: { pk: k < 0 ? h.itemId : shardKey(h.itemId, k) },
                 UpdateExpression: 'SET available = available + :q',
-                ExpressionAttributeValues: { ':q': h.quantity },
+                ExpressionAttributeValues: { ':q': q },
               },
-            },
+            })),
           ],
         }),
       );
@@ -493,16 +594,147 @@ export class DynamoRepo implements Repo {
   }
 
   async listVolunteers() {
-    return (await this.scanAll({ TableName: this.t.volunteers })) as unknown as Volunteer[];
+    // Pairing invites share the table under INVITE#<hash>: never list them as volunteers.
+    return (await this.scanAll({
+      TableName: this.t.volunteers,
+      FilterExpression: 'NOT begins_with(volunteerId, :inv)',
+      ExpressionAttributeValues: { ':inv': INVITE },
+    })) as unknown as Volunteer[];
   }
 
-  async listAvailableVolunteers(verifiedOnly: boolean) {
-    const items = await this.scanAll({
-      TableName: this.t.volunteers,
-      FilterExpression: `approved = :t AND attribute_not_exists(activeTicketId)${verifiedOnly ? ' AND verified = :t' : ''}`,
-      ExpressionAttributeValues: { ':t': true },
+  async createBuddyInvite(inviterId: string, codeHash: string, nowMs: number, expiresAt: number) {
+    try {
+      await this.doc.send(
+        new PutCommand({
+          TableName: this.t.volunteers,
+          Item: { volunteerId: `${INVITE}${codeHash}`, inviterId, expiresAt, ttl: Math.ceil(expiresAt / 1000) + 3600 },
+          // Reuse a hash only once its invite has expired (TTL deletion can lag).
+          ConditionExpression: 'attribute_not_exists(volunteerId) OR expiresAt < :now',
+          ExpressionAttributeValues: { ':now': nowMs },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
+  }
+
+  async getBuddyInvite(codeHash: string) {
+    const r = await this.doc.send(new GetCommand({ TableName: this.t.volunteers, Key: { volunteerId: `${INVITE}${codeHash}` }, ConsistentRead: true }));
+    return r.Item ? { inviterId: r.Item.inviterId as string, expiresAt: r.Item.expiresAt as number } : undefined;
+  }
+
+  async pairVolunteers(codeHash: string, inviterId: string, joinerId: string, nowMs: number) {
+    if (inviterId === joinerId) return false;
+    const free = 'approved = :t AND attribute_not_exists(buddyId) AND attribute_not_exists(activeTicketId)';
+    try {
+      await this.doc.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Delete: {
+                TableName: this.t.volunteers,
+                Key: { volunteerId: `${INVITE}${codeHash}` },
+                ConditionExpression: 'inviterId = :i AND expiresAt > :now',
+                ExpressionAttributeValues: { ':i': inviterId, ':now': nowMs },
+              },
+            },
+            {
+              Update: {
+                TableName: this.t.volunteers,
+                Key: { volunteerId: inviterId },
+                UpdateExpression: 'SET buddyId = :b',
+                ConditionExpression: free,
+                ExpressionAttributeValues: { ':b': joinerId, ':t': true },
+              },
+            },
+            {
+              Update: {
+                TableName: this.t.volunteers,
+                Key: { volunteerId: joinerId },
+                UpdateExpression: 'SET buddyId = :b, buddyJoinFails = :zero',
+                ConditionExpression: free,
+                ExpressionAttributeValues: { ':b': inviterId, ':t': true, ':zero': 0 },
+              },
+            },
+          ],
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
+  }
+
+  async unpairVolunteers(a: string, b: string) {
+    const leave = (me: string, other: string) => ({
+      Update: {
+        TableName: this.t.volunteers,
+        Key: { volunteerId: me },
+        UpdateExpression: 'REMOVE buddyId',
+        ConditionExpression: 'buddyId = :o AND attribute_not_exists(activeTicketId)',
+        ExpressionAttributeValues: { ':o': other },
+      },
     });
-    return items as unknown as Volunteer[];
+    try {
+      await this.doc.send(new TransactWriteCommand({ TransactItems: [leave(a, b), leave(b, a)] }));
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
+  }
+
+  async countBuddyJoinFailure(volunteerId: string, max: number) {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.t.volunteers,
+          Key: { volunteerId },
+          UpdateExpression: 'ADD buddyJoinFails :one',
+          ConditionExpression: 'attribute_exists(volunteerId) AND (attribute_not_exists(buddyJoinFails) OR buddyJoinFails < :max)',
+          ExpressionAttributeValues: { ':one': 1, ':max': max },
+        }),
+      );
+      return true;
+    } catch (e) {
+      if (isCondFail(e)) return false;
+      throw e;
+    }
+  }
+
+  /** `byArea` (areaZone, volunteerId) for each zone; availability filtered on the server, every page read. */
+  async listAvailableVolunteersInZones(zones: string[], opts: { verifiedOnly: boolean; seenSince: number }) {
+    const out: Volunteer[] = [];
+    for (const zone of new Set(zones)) {
+      const items = await this.queryAll({
+        TableName: this.t.volunteers,
+        IndexName: 'byArea',
+        KeyConditionExpression: 'areaZone = :z',
+        FilterExpression: `approved = :t AND attribute_not_exists(activeTicketId) AND areaSeenAt >= :since${opts.verifiedOnly ? ' AND verified = :t' : ''}`,
+        ExpressionAttributeValues: { ':z': zone, ':t': true, ':since': opts.seenSince },
+      });
+      out.push(...(items as unknown as Volunteer[]));
+    }
+    return out;
+  }
+
+  async setVolunteerArea(volunteerId: string, cell: string, zone: string, atMs: number) {
+    try {
+      await this.doc.send(
+        new UpdateCommand({
+          TableName: this.t.volunteers,
+          Key: { volunteerId },
+          UpdateExpression: 'SET areaCell = :c, areaZone = :z, areaSeenAt = :at',
+          ConditionExpression: 'attribute_exists(volunteerId)',
+          ExpressionAttributeValues: { ':c': cell, ':z': zone, ':at': atMs },
+        }),
+      );
+    } catch (e) {
+      if (!isCondFail(e)) throw e;
+    }
   }
 
   async setVolunteerApproval(volunteerId: string, approved: boolean, verified: boolean, kind: Volunteer['kind']) {

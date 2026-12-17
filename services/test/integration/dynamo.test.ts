@@ -22,7 +22,7 @@ import type { Principal } from '../../src/core/auth.js';
 import type { Repo, Ticket } from '../../src/core/ports.js';
 import { route } from '../../src/core/router.js';
 import { geohash, ZONE_PRECISION } from '../../src/lib/geo.js';
-import { seedSupply, seedVolunteers } from '../../src/seed.js';
+import { seedSupplyRows, seedVolunteers } from '../../src/seed.js';
 
 const ENDPOINT = process.env.DYNAMODB_ENDPOINT ?? 'http://127.0.0.1:8000';
 const client = new DynamoDBClient({ endpoint: ENDPOINT, region: 'ap-south-1', credentials: { accessKeyId: 'local', secretAccessKey: 'local' }, maxAttempts: 1 });
@@ -82,7 +82,7 @@ async function freshTables() {
   tables = { tickets: `Tickets-${run}`, supply: `Supply-${run}`, volunteers: `Volunteers-${run}`, events: `Events-${run}` };
   for (const k of Object.keys(tables) as (keyof Tables)[]) await client.send(new CreateTableCommand({ TableName: tables[k], ...defs[k] }));
   repo = new DynamoRepo(tables, client);
-  for (const s of seedSupply(ist(14))) await doc.send(new PutCommand({ TableName: tables.supply, Item: { pk: s.itemId, ...s } }));
+  for (const row of seedSupplyRows(ist(14))) await doc.send(new PutCommand({ TableName: tables.supply, Item: row }));
   for (const v of seedVolunteers()) await doc.send(new PutCommand({ TableName: tables.volunteers, Item: v }));
 }
 
@@ -134,6 +134,46 @@ describe.skipIf(!available)('DynamoRepo on DynamoDB Local', () => {
     // An expired lock no longer blocks.
     const c = ticket({ createdAt: ist(14) + 6000 });
     expect((await repo.createTicketWithLocks(c, cells, 5000, ev(c))).kind).toBe('created');
+  });
+
+  it('bed slot sharding: 70 concurrent holds on a 60-bed sharded shelter, exactly 60 win, all returned', async () => {
+    const BIG = 'shelter-fake-big';
+    const zone = [geohash(28.8527, 77.0929, ZONE_PRECISION)];
+    const beds = async () => (await repo.listSupplyInZones(zone)).find((x) => x.itemId === BIG)!.available;
+    expect(await beds()).toBe(60);
+    // Some 3-person families too, so multi-shard takes happen as shards run low.
+    const qty = (i: number) => (i % 7 === 0 ? 3 : 1);
+    const ids = Array.from({ length: 70 }, (_, i) => `big-${i}`);
+    const won = await Promise.all(ids.map((id, i) => repo.holdSupply(BIG, id, qty(i), 9e15)));
+    const taken = ids.reduce((n, _, i) => n + (won[i] ? qty(i) : 0), 0);
+    expect(taken).toBeLessThanOrEqual(60);
+    expect(await beds()).toBe(60 - taken);
+    expect(taken).toBeGreaterThanOrEqual(58); // only a leftover smaller than a family may stay free
+    // Never below zero on any shard, and every release puts beds back where they came from.
+    await Promise.all(ids.filter((_, i) => won[i]).map((id) => repo.releaseHold(id)));
+    expect(await beds()).toBe(60);
+  });
+
+  it('buddy pairing is one transaction, single use, and invites stay out of the volunteer list', async () => {
+    const now = ist(14);
+    expect(await repo.createBuddyInvite('vol-fake-asha', 'h1', now, now + 600_000)).toBe(true);
+    expect(await repo.createBuddyInvite('vol-fake-ravi', 'h1', now, now + 600_000)).toBe(false); // hash in use
+    // Two people race to use one code: exactly one pair forms.
+    const r = await Promise.all([repo.pairVolunteers('h1', 'vol-fake-asha', 'vol-fake-ravi', now), repo.pairVolunteers('h1', 'vol-fake-asha', 'vol-fake-van', now)]);
+    expect(r.filter(Boolean)).toHaveLength(1);
+    expect((await repo.getVolunteer('vol-fake-asha'))!.buddyId).toBeDefined();
+    expect((await repo.listVolunteers()).some((v) => v.volunteerId.startsWith('INVITE#'))).toBe(false);
+    const partner = (await repo.getVolunteer('vol-fake-asha'))!.buddyId!;
+    expect(await repo.unpairVolunteers('vol-fake-asha', partner)).toBe(true);
+    expect(await repo.unpairVolunteers('vol-fake-asha', partner)).toBe(false);
+  });
+
+  it('byArea finds free, on-shift volunteers by zone (verified only when asked)', async () => {
+    const zone = geohash(28.6139, 77.209, 4);
+    const free = await repo.listAvailableVolunteersInZones([zone], { verifiedOnly: false, seenSince: 0 });
+    expect(free.map((v) => v.volunteerId)).toContain('vol-fake-asha');
+    expect(free.map((v) => v.volunteerId)).not.toContain('vol-fake-new'); // unapproved, no area
+    expect(await repo.listAvailableVolunteersInZones([zone], { verifiedOnly: false, seenSince: Date.now() + 86_400_000 })).toEqual([]); // off shift
   });
 
   it('the last bed goes to exactly one ticket under a real race', async () => {

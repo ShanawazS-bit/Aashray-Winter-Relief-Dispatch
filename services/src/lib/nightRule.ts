@@ -47,7 +47,7 @@ export interface Acceptor {
 export type AcceptDecision =
   | { outcome: 'assigned'; team: string[] }
   | { outcome: 'pending_second_accept'; team: string[] }
-  | { outcome: 'rejected'; reason: 'NOT_VERIFIED_FOR_NIGHT' | 'SAME_VOLUNTEER' | 'NOT_ACCEPTING' };
+  | { outcome: 'rejected'; reason: 'NOT_VERIFIED_FOR_NIGHT' | 'SAME_VOLUNTEER' | 'NOT_ACCEPTING' | 'PAIR_NOT_VERIFIED' | 'PAIR_NEEDS_OPEN_TICKET' };
 
 /**
  * Pure decision for an accept. `current` is the ticket's state and its existing
@@ -58,8 +58,18 @@ export function decideAccept(args: {
   current: 'matching' | 'pending_second_accept' | string;
   firstAcceptorId?: string;
   acceptor: Acceptor;
+  /** The acceptor's buddy, already checked to be approved, paired back and free. */
+  buddy?: Acceptor;
 }): AcceptDecision {
-  const { night, current, firstAcceptorId, acceptor } = args;
+  const { night, current, firstAcceptorId, acceptor, buddy } = args;
+
+  // Buddy team: a pre-paired pair accepts as ONE unit (one atomic accept, both claimed).
+  // At night both must be verified; then the pair already satisfies the two-person rule.
+  if (buddy) {
+    if (current !== 'matching') return { outcome: 'rejected', reason: 'PAIR_NEEDS_OPEN_TICKET' };
+    if (night && !(acceptor.verified && buddy.verified)) return { outcome: 'rejected', reason: 'PAIR_NOT_VERIFIED' };
+    return { outcome: 'assigned', team: [acceptor.volunteerId, buddy.volunteerId] };
+  }
 
   if (!night) {
     if (current !== 'matching') return { outcome: 'rejected', reason: 'NOT_ACCEPTING' };

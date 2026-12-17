@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import CoordinatorMap, { type Pin } from '../components/CoordinatorMap';
 import { api, errorText } from '../lib/api';
@@ -48,6 +48,19 @@ interface Supply {
   lastConfirmed: number;
 }
 
+/** A short two-tone alarm. Browsers allow audio only after a click, hence the "sound on" button. */
+function beep(ctx: AudioContext) {
+  for (const [i, f] of [880, 660, 880].entries()) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.frequency.value = f;
+    g.gain.value = 0.15;
+    o.connect(g).connect(ctx.destination);
+    o.start(ctx.currentTime + i * 0.25);
+    o.stop(ctx.currentTime + i * 0.25 + 0.2);
+  }
+}
+
 const CLOSE_REASONS = ['HELPED_CONFIRMED_BY_PHONE', 'DECLINED', 'NOT_FOUND', 'DUPLICATE', 'FALSE_REPORT', 'HANDED_TO_AUTHORITIES', 'OTHER'];
 
 export default function Coordinator() {
@@ -57,17 +70,38 @@ export default function Coordinator() {
   const [bbox, setBbox] = useState<BBox>(DELHI_BBOX);
   const view = bboxParam(bbox);
   const inView = usePoll(() => api<CTicket[]>('GET', `/coordinator/tickets?bbox=${view}`), 5_000, [view]);
-  const queue = usePoll(() => api<CTicket[]>('GET', '/coordinator/queue'), 5_000);
+  // P0 (safeguarding) and P2 (routine) are separate queues; P0 is polled and shown first, always.
+  const p0 = usePoll(() => api<CTicket[]>('GET', '/coordinator/queue?queue=P0'), 5_000);
+  const p2 = usePoll(() => api<CTicket[]>('GET', '/coordinator/queue?queue=P2'), 5_000);
+  const [only, setOnly] = useState<'all' | 'P0' | 'P2'>('all');
+  const queue = useMemo(() => {
+    const parts = only === 'P0' ? [p0] : only === 'P2' ? [p2] : [p0, p2];
+    return {
+      data: parts.every((q) => q.data) ? parts.flatMap((q) => q.data!) : undefined,
+      error: parts.map((q) => q.error).find(Boolean),
+      refresh: async () => void (await Promise.all(parts.map((q) => q.refresh()))),
+    };
+  }, [only, p0, p2]);
+  const audio = useRef<AudioContext | null>(null);
+  const [soundOn, setSoundOn] = useState(false);
+  const heard = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!p0.data) return;
+    const ids = new Set(p0.data.map((t) => t.ticketId));
+    const isNew = heard.current !== null && [...ids].some((id) => !heard.current!.has(id));
+    heard.current = ids;
+    if (isNew && audio.current) beep(audio.current);
+  }, [p0.data]);
   const supply = usePoll(() => api<Supply[]>('GET', `/coordinator/supply?bbox=${view}`), 15_000, [view]);
   const tickets = useMemo(() => {
     const seen = new Set<string>();
-    const data = [...(queue.data ?? []), ...(inView.data ?? [])].filter((t) => !seen.has(t.ticketId) && seen.add(t.ticketId));
+    const data = [...(queue.data ?? []), ...(only === 'all' ? (inView.data ?? []) : [])].filter((t) => !seen.has(t.ticketId) && seen.add(t.ticketId));
     return {
       data: queue.data || inView.data ? data : undefined,
       error: queue.error || inView.error,
       refresh: async () => void (await Promise.all([queue.refresh(), inView.refresh()])),
     };
-  }, [queue, inView]);
+  }, [queue, inView, only]);
   const select = useCallback((id: string) => {
     if (!id.startsWith('supply:')) setSelected(id);
   }, []);
@@ -89,9 +123,33 @@ export default function Coordinator() {
           <button key={t} className={tab === t ? 'tab on' : 'tab'} onClick={() => setTab(t)}>{t}</button>
         ))}
       </div>
+      {(p0.data?.length ?? 0) > 0 && (
+        <p className="error p0-banner" role="alert">
+          {p0.data!.length} P0 safeguarding ticket{p0.data!.length > 1 ? 's' : ''}: helpline steps only, never volunteer dispatch.{' '}
+          <button className="secondary" onClick={() => { setTab('queue'); setOnly('P0'); }}>Show P0</button>
+        </p>
+      )}
       {tab === 'queue' && (
         <div className="split">
           <section>
+            <div className="tabs">
+              {(['all', 'P0', 'P2'] as const).map((q) => (
+                <button key={q} className={only === q ? 'tab on' : 'tab'} onClick={() => setOnly(q)}>
+                  {q === 'all' ? 'All' : `${q} (${(q === 'P0' ? p0 : p2).data?.length ?? '…'})`}
+                </button>
+              ))}
+              <button
+                className="tab"
+                aria-pressed={soundOn}
+                onClick={() => {
+                  if (!audio.current) audio.current = new AudioContext();
+                  else if (soundOn) { void audio.current.close(); audio.current = null; }
+                  setSoundOn(!soundOn);
+                }}
+              >
+                {soundOn ? 'P0 sound on' : 'Turn on P0 sound'}
+              </button>
+            </div>
             <CoordinatorMap pins={pins} onSelect={select} onViewport={setBbox} />
             {tickets.error && <p className="error">{tickets.error}</p>}
             {tickets.data?.length === 0 && <p className="hint">Nothing needs attention, and no open tickets in this map view.</p>}
