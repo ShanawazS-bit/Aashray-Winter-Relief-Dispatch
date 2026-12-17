@@ -96,6 +96,7 @@ export const TEXT = {
   voiceUnclear: 'We could not understand that voice note. Please send it again, slowly, or list it in the app.',
   voiceFailed: 'We could not process that voice note. Please try again later.',
   listOnWeb: (webUrl: string) => `Or list your food at ${webUrl}/donor`,
+  needVoice: 'Now send a voice note about the food.',
   needTrayPhoto: 'Send a photo of the packed trays.',
   needPickupPin: 'Share the pickup location pin (📎 > Location).',
   listed: 'Listed. We are finding a volunteer and a place that can serve it. Keep the food safe until pickup.',

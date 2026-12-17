@@ -154,15 +154,15 @@ async function donorStep(deps: Deps, s: ChatSession, m: Inbound, replies: string
     log.info('whatsapp message not handled', { reasonCode: m.type || 'none' });
     return void replies.push(TEXT.unsupported);
   }
-  if (m.kind === 'text') return;
-
-  if (!s.voice) return void replies.push('Now send a voice note about the food.');
+  // Plain text never posts a listing, but always gets the next step (never leave a donor in silence).
+  if (!s.voice) return void replies.push(deps.config.webUrl ? `${TEXT.needVoice}\n${TEXT.listOnWeb(deps.config.webUrl)}` : TEXT.needVoice);
   const lat = s.lat ?? s.voice.pickupLat;
   const lng = s.lng ?? s.voice.pickupLng;
   const missing: string[] = [];
   if (!s.photo) missing.push(TEXT.needTrayPhoto);
   if (lat === undefined || lng === undefined) missing.push(TEXT.needPickupPin);
   if (missing.length) return void replies.push(missing.join(' '));
+  if (m.kind === 'text') return; // everything is in: the listing was posted by the message that completed it
 
   const donor = await deps.repo.getVolunteer(s.donorId!);
   if (!donor || donor.kind !== 'donor' || !donor.approved) return void replies.push(TEXT.notApproved);
