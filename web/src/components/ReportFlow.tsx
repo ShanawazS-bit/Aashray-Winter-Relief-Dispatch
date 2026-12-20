@@ -52,9 +52,13 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
 
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
 
   const [step, setStep] = useState<Step>(1);
   const [photo, setPhoto] = useState<{ file: File; url: string; capturedAt: number } | null>(null);
+  const [cameraLive, setCameraLive] = useState(false);
+  const [cameraBlocked, setCameraBlocked] = useState(false);
   const [geo, setGeo] = useState<GeoFix | null>(null);
   const [geoDenied, setGeoDenied] = useState(false);
 
@@ -95,6 +99,59 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+
+    function stopStream() {
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((tr) => tr.stop());
+        streamRef.current = null;
+      }
+      if (videoRef.current) videoRef.current.srcObject = null;
+      setCameraLive(false);
+    }
+
+    if (step !== 1 || photo) {
+      stopStream();
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setCameraBlocked(true);
+      return;
+    }
+
+    void navigator.mediaDevices
+      .getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } },
+        audio: false,
+      })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((tr) => tr.stop());
+          return;
+        }
+        streamRef.current = stream;
+        setCameraBlocked(false);
+        setCameraLive(true);
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCameraBlocked(true);
+          setCameraLive(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      stopStream();
+    };
+  }, [step, photo]);
+
+  useEffect(() => {
     return () => {
       if (photo?.url) URL.revokeObjectURL(photo.url);
     };
@@ -108,6 +165,43 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
     setPhoto({ file: f, url: URL.createObjectURL(f), capturedAt: Date.now() });
     if (!geo) requestGps();
     e.target.value = '';
+  }
+
+  function captureLiveFrame() {
+    setToast(null);
+    const video = videoRef.current;
+    if (!cameraLive || !video || video.videoWidth === 0 || video.videoHeight === 0) {
+      cameraRef.current?.click();
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      cameraRef.current?.click();
+      return;
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          cameraRef.current?.click();
+          return;
+        }
+        const file = new File([blob], 'capture.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+        if (photo?.url) URL.revokeObjectURL(photo.url);
+        setPhoto({ file, url: URL.createObjectURL(blob), capturedAt: Date.now() });
+        if (!geo) requestGps();
+      },
+      'image/jpeg',
+      0.92,
+    );
+  }
+
+  function handleRetake() {
+    if (photo?.url) URL.revokeObjectURL(photo.url);
+    setPhoto(null);
   }
 
   async function handleSubmit() {
@@ -243,15 +337,53 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
               }}
             >
               {photo ? (
-                <img
-                  src={photo.url}
-                  alt={t('Your photo (only a blurred copy is ever shown to anyone)')}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                />
+                <>
+                  <img
+                    src={photo.url}
+                    alt={t('Your photo (only a blurred copy is ever shown to anyone)')}
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRetake}
+                    className="nb-pill"
+                    style={{
+                      position: 'absolute',
+                      top: 10,
+                      right: 10,
+                      background: '#EDDBBB',
+                      fontSize: 11,
+                      fontWeight: 800,
+                      minHeight: 28,
+                      padding: '3px 10px',
+                      zIndex: 2,
+                    }}
+                  >
+                    ↻ {t('Retake')}
+                  </button>
+                </>
               ) : (
-                <span style={{ color: '#D6CFC2', fontSize: 12.5, fontWeight: 700, padding: '0 24px', textAlign: 'center' }}>
-                  {t('Tap the shutter or gallery icon below to capture')}
-                </span>
+                <>
+                  <video
+                    ref={videoRef}
+                    autoPlay
+                    playsInline
+                    muted
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                      display: cameraLive ? 'block' : 'none',
+                    }}
+                  />
+                  {!cameraLive && (
+                    <span style={{ color: '#D6CFC2', fontSize: 12.5, fontWeight: 700, padding: '0 24px', textAlign: 'center' }}>
+                      {cameraBlocked
+                        ? t('Tap the shutter or gallery icon below to capture')
+                        : t('Starting camera…')}
+                    </span>
+                  )}
+                </>
               )}
 
               {/* 4 Outer Corner Brackets */}
@@ -365,7 +497,7 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
               <button
                 type="button"
                 aria-label={photo ? t('Retake') : t('Take photo')}
-                onClick={() => cameraRef.current?.click()}
+                onClick={photo ? handleRetake : captureLiveFrame}
                 style={{
                   width: 62,
                   height: 62,

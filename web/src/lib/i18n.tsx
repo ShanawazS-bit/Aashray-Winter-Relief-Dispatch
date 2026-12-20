@@ -138,6 +138,7 @@ export const HI: Record<string, string> = {
   'STEP 2 OF 3 • QUICK TAPS': 'चरण 2 / 3 • त्वरित विवरण',
   'STEP 3 OF 3 • CONFIRMATION': 'चरण 3 / 3 • पुष्टि',
   'Tap the shutter or gallery icon below to capture': 'फ़ोटो लेने के लिए नीचे कैमरा या गैलरी टैप करें',
+  'Starting camera…': 'कैमरा शुरू हो रहा है…',
   'GPS UNAVAILABLE — TAP RETRY': 'GPS उपलब्ध नहीं — पुनः प्रयास करें',
   'LOCATING GPS…': 'GPS खोजा जा रहा है…',
   'GPS blocked on this device.': 'इस डिवाइस पर GPS बंद है।',
