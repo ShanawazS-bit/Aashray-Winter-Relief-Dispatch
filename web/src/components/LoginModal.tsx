@@ -201,7 +201,7 @@ function CognitoModalForm({
 export function CitizenMenuSheet({ open, onClose, onOpenLogin }: { open: boolean; onClose: () => void; onOpenLogin: () => void }) {
   const { t } = useI18n();
   return (
-    <BottomSheet open={open} onClose={onClose} title="Ashray (आश्रय)">
+    <BottomSheet open={open} onClose={onClose} title="Aashray (आश्रय)">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <Link to="/report" className="nb-btn nb-btn--primary nb-btn--full" onClick={onClose}>
           {t('Report Someone in the Cold')}

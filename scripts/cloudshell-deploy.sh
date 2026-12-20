@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Deploys the Winter Relief Dispatch stack and web app from AWS CloudShell (already signed in).
-# Creates billable AWS resources. Run it yourself, from the repo root, in ap-southeast-2:
+# Creates billable AWS resources. Run it yourself, from the repo root, in ap-south-1:
 #   bash scripts/cloudshell-deploy.sh
 # Re-running it is safe: CDK updates the stack and the web app is redeployed.
 set -euo pipefail
 
-REGION=ap-southeast-2
+REGION=ap-south-1
 MODEL_PROFILE=global.amazon.nova-2-lite-v1:0
 export AWS_REGION=$REGION AWS_DEFAULT_REGION=$REGION
 cd "$(dirname "$0")/.."

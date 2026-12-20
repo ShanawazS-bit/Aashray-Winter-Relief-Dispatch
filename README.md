@@ -1,15 +1,15 @@
 <p align="center">
-  <img src="web/public/assets/ashray-logo.png" alt="Ashray logo" width="120">
+  <img src="web/public/assets/ashray-logo.png" alt="Aashray logo" width="120">
 </p>
 
-<h1 align="center">Ashray · Winter Relief Dispatch</h1>
+<h1 align="center">Aashray · Winter Relief Dispatch</h1>
 
 <p align="center">
   <b>See someone sleeping out in the cold? One photo and a pin turns it into a verified volunteer run:<br>a shelter bed, a blanket bundle or a hot meal, on its way tonight.</b>
 </p>
 
 <p align="center">
-  <a href="https://main.dppsyjf4soul3.amplifyapp.com"><b>Live app</b></a> ·
+  <a href="https://main.d1ex86gt1idvjx.amplifyapp.com"><b>Live app</b></a> ·
   <a href="#run-it-in-2-minutes">Run locally</a> ·
   <a href="#2-built-on-aws">Built on AWS</a> ·
   <a href="#the-hard-parts">The hard parts</a>
@@ -31,7 +31,7 @@
 
 **Every winter, people die of cold on Indian streets, sometimes a few hundred metres from an empty shelter bed.** The help exists: night shelters, NGO blanket drives, caterers throwing away wedding food. What's missing is the link between the person who *sees* someone in the cold and the people who *can* help.
 
-Today that link is a WhatsApp forward that nobody owns. Ashray makes it one loop, owned at every step:
+Today that link is a WhatsApp forward that nobody owns. Aashray makes it one loop, owned at every step:
 
 ```
 report  →  triage  →  dedupe  →  match  →  dispatch  →  verify
@@ -49,7 +49,7 @@ report  →  triage  →  dedupe  →  match  →  dispatch  →  verify
 
 ## 2. Built on AWS
 
-Every hosted part runs on AWS, defined in one **AWS CDK** stack (`infra/`) and deployed in `ap-southeast-2`.
+Every hosted part runs on AWS, defined in one **AWS CDK** stack (`infra/`) and deployed in `ap-south-1`.
 
 ```mermaid
 flowchart LR
@@ -196,7 +196,7 @@ The DynamoDB tests run when DynamoDB Local is up: `npm run ddb:local`, then `npm
 
 ## Deploy to your own AWS account
 
-This creates billable resources. From **AWS CloudShell** in `ap-southeast-2`:
+This creates billable resources. From **AWS CloudShell** in `ap-south-1`:
 
 ```bash
 cd /tmp && git clone https://github.com/ShanawazS-bit/RaahatSetu.git && cd RaahatSetu && bash scripts/cloudshell-deploy.sh

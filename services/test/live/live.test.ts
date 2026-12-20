@@ -1,6 +1,6 @@
 /**
  * Live system + acceptance tests against the deployed stack. Skipped unless LIVE=1.
- *   LIVE=1 AWS_PROFILE=raahatsetu AWS_REGION=ap-southeast-2 npx vitest run services/test/live
+ *   LIVE=1 AWS_PROFILE=<profile> AWS_REGION=ap-south-1 npx vitest run services/test/live
  * Reads infra/cdk-outputs.json. Creates [FAKE] Cognito users with random passwords (never printed)
  * and deletes them afterwards. Sends no SMS or WhatsApp: alert topics have no subscribers.
  */
@@ -382,7 +382,7 @@ describe.skipIf(!live)('live system', () => {
     expect(new URL(g.blurredImageUrl!).pathname).toMatch(/^\/blurred\//);
     const bucket = new URL(g.blurredImageUrl!).hostname.split('.')[0];
     await expect(new S3Client({}).send(new HeadObjectCommand({ Bucket: bucket, Key: `raw/${good.reportId}.jpg` }))).rejects.toMatchObject({ name: 'NotFound' });
-    expect((await fetch(`https://${bucket}.s3.ap-southeast-2.amazonaws.com/blurred/${good.reportId}.jpg`)).status).toBe(403); // only via a short presigned URL
+    expect((await fetch(`https://${bucket}.s3.${process.env.AWS_REGION}.amazonaws.com/blurred/${good.reportId}.jpg`)).status).toBe(403); // only via a short presigned URL
   }, 240_000);
 
   it('SEC-04 abuse controls: WAF blocks a known exploit payload; a replayed report creates nothing new; a hijacked report id is refused', async () => {

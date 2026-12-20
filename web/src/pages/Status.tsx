@@ -79,10 +79,10 @@ export default function Status() {
   }
 
   async function shareImpact() {
-    const shareText = `Ashray Winter Relief: ${summaryMessage}`;
+    const shareText = `Aashray Winter Relief: ${summaryMessage}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: 'Ashray Winter Relief', text: shareText });
+        await navigator.share({ title: 'Aashray Winter Relief', text: shareText });
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(shareText);
         setToast('Impact summary copied to clipboard!');

@@ -75,7 +75,7 @@ export const STATUS_WORDS = /^\s*(status|स्थिति)\s*$/i;
 
 export const TEXT = {
   greeting: [
-    'RaahatSetu winter relief. In an emergency call 112 now.',
+    'Aashray winter relief. In an emergency call 112 now.',
     'To report someone sleeping out in the cold: send a photo, then share your location pin (📎 > Location).',
     'If a child may be involved, type CHILD. Type STATUS any time to check your report.',
   ].join('\n'),
@@ -90,7 +90,7 @@ export const TEXT = {
   voiceForDonors: 'Voice notes are for registered food donors. To report someone, send a photo and your location pin.',
   registerDonor: (webUrl: string) => `To register as a food donor, sign up at ${webUrl}/donor`,
   donorGreeting: [
-    'RaahatSetu food rescue. Send a voice note: how many portions, packed meals or bulk vessels,',
+    'Aashray food rescue. Send a voice note: how many portions, packed meals or bulk vessels,',
     'the pickup place, and when it is ready if that is later. Then send a photo of the packed trays (for later food, send it when packed).',
   ].join(' '),
   voiceUnclear: 'We could not understand that voice note. Please send it again, slowly, or list it in the app.',
