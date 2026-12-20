@@ -9,8 +9,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'Winter Relief Dispatch',
-        short_name: 'Winter Relief',
+        name: 'Aashray: Winter Relief Dispatch',
+        short_name: 'Aashray',
         description: 'Report someone sleeping out in the cold.',
         theme_color: '#7f1d1d',
         background_color: '#fff7ed',

@@ -7,7 +7,7 @@ export function AshrayBrand() {
     <span className="nb-brand">
       <img src="/assets/logo.png" alt="" className="nb-brand-mark" />
       <span className="nb-logo-wrap">
-        <img src="/assets/ashray-logo.png" alt="आश्रय Ashray" className="nb-logo" />
+        <img src="/assets/ashray-logo.png" alt="आश्रय Aashray" className="nb-logo" />
       </span>
     </span>
   );
@@ -40,7 +40,7 @@ export function TopBar({
 
   return (
     <header className="nb-topbar">
-      <Link to="/" aria-label="Ashray Home" className="nb-brand">
+      <Link to="/" aria-label="Aashray Home" className="nb-brand">
         <AshrayBrand />
       </Link>
 
