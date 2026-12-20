@@ -135,7 +135,7 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
         setCameraLive(true);
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
-          void videoRef.current.play().catch(() => {});
+          void videoRef.current.play().catch(() => { });
         }
       })
       .catch(() => {
@@ -387,10 +387,10 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
               )}
 
               {/* 4 Outer Corner Brackets */}
-              <span style={{ position: 'absolute', top: 10, left: 10, width: 20, height: 20, borderTop: '3px solid #FFFFFF', borderLeft: '3px solid #FFFFFF', pointerEvents: 'none' }} />
-              <span style={{ position: 'absolute', top: 10, right: 10, width: 20, height: 20, borderTop: '3px solid #FFFFFF', borderRight: '3px solid #FFFFFF', pointerEvents: 'none' }} />
-              <span style={{ position: 'absolute', bottom: 10, left: 10, width: 20, height: 20, borderBottom: '3px solid #FFFFFF', borderLeft: '3px solid #FFFFFF', pointerEvents: 'none' }} />
-              <span style={{ position: 'absolute', bottom: 10, right: 10, width: 20, height: 20, borderBottom: '3px solid #FFFFFF', borderRight: '3px solid #FFFFFF', pointerEvents: 'none' }} />
+              <span style={{ position: 'absolute', top: 10, left: 10, width: 20, height: 20, borderTop: '3px solid #EDDBBB', borderLeft: '3px solid #EDDBBB', pointerEvents: 'none' }} />
+              <span style={{ position: 'absolute', top: 10, right: 10, width: 20, height: 20, borderTop: '3px solid #EDDBBB', borderRight: '3px solid #EDDBBB', pointerEvents: 'none' }} />
+              <span style={{ position: 'absolute', bottom: 10, left: 10, width: 20, height: 20, borderBottom: '3px solid #EDDBBB', borderLeft: '3px solid #EDDBBB', pointerEvents: 'none' }} />
+              <span style={{ position: 'absolute', bottom: 10, right: 10, width: 20, height: 20, borderBottom: '3px solid #EDDBBB', borderRight: '3px solid #EDDBBB', pointerEvents: 'none' }} />
 
               {/* Center Crosshair */}
               <div
@@ -405,12 +405,12 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
                   justifyContent: 'center',
                 }}
               >
-                <span style={{ position: 'absolute', top: 0, left: 0, width: 14, height: 14, borderTop: '2.5px solid #FFFFFF', borderLeft: '2.5px solid #FFFFFF' }} />
-                <span style={{ position: 'absolute', top: 0, right: 0, width: 14, height: 14, borderTop: '2.5px solid #FFFFFF', borderRight: '2.5px solid #FFFFFF' }} />
-                <span style={{ position: 'absolute', bottom: 0, left: 0, width: 14, height: 14, borderBottom: '2.5px solid #FFFFFF', borderLeft: '2.5px solid #FFFFFF' }} />
-                <span style={{ position: 'absolute', bottom: 0, right: 0, width: 14, height: 14, borderBottom: '2.5px solid #FFFFFF', borderRight: '2.5px solid #FFFFFF' }} />
-                <span style={{ position: 'absolute', width: 20, height: 2.5, background: '#FFFFFF' }} />
-                <span style={{ position: 'absolute', width: 2.5, height: 20, background: '#FFFFFF' }} />
+                <span style={{ position: 'absolute', top: 0, left: 0, width: 14, height: 14, borderTop: '2.5px solid #EDDBBB', borderLeft: '2.5px solid #EDDBBB' }} />
+                <span style={{ position: 'absolute', top: 0, right: 0, width: 14, height: 14, borderTop: '2.5px solid #EDDBBB', borderRight: '2.5px solid #EDDBBB' }} />
+                <span style={{ position: 'absolute', bottom: 0, left: 0, width: 14, height: 14, borderBottom: '2.5px solid #EDDBBB', borderLeft: '2.5px solid #EDDBBB' }} />
+                <span style={{ position: 'absolute', bottom: 0, right: 0, width: 14, height: 14, borderBottom: '2.5px solid #EDDBBB', borderRight: '2.5px solid #EDDBBB' }} />
+                <span style={{ position: 'absolute', width: 20, height: 2.5, background: '#EDDBBB' }} />
+                <span style={{ position: 'absolute', width: 2.5, height: 20, background: '#EDDBBB' }} />
               </div>
 
               {/* Bottom-center GPS Pill */}
@@ -736,7 +736,7 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
               style={{
                 justifyContent: 'space-between',
                 background: unresponsive ? 'var(--bg-terracotta)' : 'var(--surface-cream)',
-                color: unresponsive ? '#FFFFFF' : '#0D0D0D',
+                color: unresponsive ? '#EDDBBB' : '#0D0D0D',
                 padding: '8px 14px',
                 fontSize: 13.5,
               }}
@@ -812,7 +812,7 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
                   bottom: 0,
                   width: 18,
                   backgroundImage:
-                    'linear-gradient(45deg, #C24833 25%, transparent 25%), linear-gradient(-45deg, #C24833 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #C24833 75%), linear-gradient(-45deg, transparent 75%, #C24833 75%)',
+                    'linear-gradient(45deg, #81C8DE 25%, transparent 25%), linear-gradient(-45deg, #81C8DE 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #81C8DE 75%), linear-gradient(-45deg, transparent 75%, #81C8DE 75%)',
                   backgroundSize: '12px 12px',
                   backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0',
                   opacity: 0.45,
@@ -850,7 +850,7 @@ export function ReportFlow({ onClose }: ReportFlowProps) {
                     fontSize: 28,
                     fontWeight: 800,
                     letterSpacing: '0.02em',
-                    color: '#FFFFFF',
+                    color: '#EDDBBB',
                     textShadow: '2px 2px 0 #0D0D0D, -1px -1px 0 #0D0D0D, 1px -1px 0 #0D0D0D, -1px 1px 0 #0D0D0D',
                   }}
                 >

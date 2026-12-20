@@ -281,9 +281,8 @@ export default function Donor() {
                         {l.portions} {l.packaging === 'BULK_VESSELS' ? 'portions (bulk vessels)' : 'packed meals'}
                       </strong>
                       <span
-                        className={`nb-pill ${
-                          l.state === 'Resolved' ? 'nb-pill--emerald' : l.state === 'Assigned' ? 'nb-pill--sand' : ''
-                        }`}
+                        className={`nb-pill ${l.state === 'Resolved' ? 'nb-pill--emerald' : l.state === 'Assigned' ? 'nb-pill--sand' : ''
+                          }`}
                       >
                         {l.state}
                       </span>
@@ -418,7 +417,7 @@ function ListingForm({
                 padding: '8px 10px',
                 fontSize: 13,
                 background: packaging === 'INDIVIDUAL_PACKS' ? 'var(--bg-terracotta)' : 'var(--surface-parchment)',
-                color: packaging === 'INDIVIDUAL_PACKS' ? '#FFFFFF' : '#0D0D0D',
+                color: packaging === 'INDIVIDUAL_PACKS' ? '#EDDBBB' : '#0D0D0D',
               }}
             >
               Individual Packs
@@ -432,7 +431,7 @@ function ListingForm({
                 padding: '8px 10px',
                 fontSize: 13,
                 background: packaging === 'BULK_VESSELS' ? 'var(--bg-terracotta)' : 'var(--surface-parchment)',
-                color: packaging === 'BULK_VESSELS' ? '#FFFFFF' : '#0D0D0D',
+                color: packaging === 'BULK_VESSELS' ? '#EDDBBB' : '#0D0D0D',
               }}
             >
               Bulk Vessels

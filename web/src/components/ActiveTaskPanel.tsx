@@ -268,7 +268,7 @@ export function ActiveTaskPanel({ ticketId, onFinished }: ActiveTaskPanelProps) 
             <div
               style={{
                 background: 'rgba(13, 13, 13, 0.78)',
-                color: '#FFFFFF',
+                color: '#EDDBBB',
                 borderRadius: 8,
                 padding: '8px 12px',
                 textAlign: 'center',
@@ -325,7 +325,7 @@ export function ActiveTaskPanel({ ticketId, onFinished }: ActiveTaskPanelProps) 
                 height: 34,
                 borderRadius: '9999px',
                 background: 'var(--bg-terracotta)',
-                color: '#FFFFFF',
+                color: '#EDDBBB',
                 border: '2px solid #0D0D0D',
                 display: 'flex',
                 alignItems: 'center',

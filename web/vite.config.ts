@@ -23,8 +23,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
-        // Staff-only coordinator chunk (map) is not precached on citizens' phones.
-        globIgnores: ['**/Coordinator-*'],
+        // Staff-only coordinator chunk (map) and large background artwork are not precached on citizens' phones.
+        globIgnores: ['**/Coordinator-*', '**/assets/app-bg.png'],
         navigateFallback: '/index.html',
         // Never cache API responses (authenticated or not): no runtimeCaching entries on purpose.
         runtimeCaching: [],

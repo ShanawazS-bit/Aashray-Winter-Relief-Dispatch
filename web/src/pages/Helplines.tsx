@@ -36,7 +36,7 @@ export default function Helplines() {
       title: 'Emergency (Police / Fire / Ambulance)',
       desc: 'Unresponsive person, injury, immediate danger, or urgent police assistance.',
       accent: 'var(--bg-terracotta)',
-      text: '#FFFFFF',
+      text: '#EDDBBB',
     },
     {
       number: CHILDLINE,
@@ -50,14 +50,14 @@ export default function Helplines() {
       title: "Women's Helpline",
       desc: '24/7 support and emergency shelter assistance for women in distress.',
       accent: 'var(--accent-pine)',
-      text: '#FFFFFF',
+      text: '#EDDBBB',
     },
     {
       number: '108',
       title: 'Medical',
       desc: 'Free ambulance & emergency medical response.',
       accent: 'var(--accent-emerald)',
-      text: '#FFFFFF',
+      text: '#EDDBBB',
     },
   ];
 

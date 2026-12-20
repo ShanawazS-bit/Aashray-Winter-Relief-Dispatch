@@ -348,7 +348,7 @@ export default function Volunteer() {
                   zIndex: 1,
                   display: 'inline-block',
                   background: '#0D0D0D',
-                  color: '#FFFFFF',
+                  color: '#EDDBBB',
                   borderRadius: 6,
                   padding: '3px 12px',
                   fontSize: 11,
@@ -440,7 +440,7 @@ export default function Volunteer() {
                             </span>
                           )}
                           {t.night && (
-                            <span className="nb-chip" style={{ background: '#1E293B', color: '#FFFFFF', fontSize: 10 }}>
+                            <span className="nb-chip" style={{ background: '#1E293B', color: '#EDDBBB', fontSize: 10 }}>
                               NIGHT • 2 VOLS
                             </span>
                           )}

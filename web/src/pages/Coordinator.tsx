@@ -401,12 +401,12 @@ export default function Coordinator() {
                     className="nb-pill"
                     aria-pressed={showHeat}
                     onClick={() => setShowHeat((v) => !v)}
-                    style={{ background: showHeat ? '#C24833' : '#EDDBBB', color: showHeat ? '#FFFFFF' : '#0D0D0D', fontWeight: 800 }}
+                    style={{ background: showHeat ? '#81C8DE' : '#EDDBBB', color: showHeat ? '#EDDBBB' : '#0D0D0D', fontWeight: 800 }}
                   >
                     {showHeat ? 'Heatmap on' : 'Heatmap'}
                   </button>
                   {mapPins.some((p) => p.kind === 'team') && (
-                    <span className="nb-pill" style={{ background: '#2F5D8A', color: '#FFFFFF', fontWeight: 800 }}>
+                    <span className="nb-pill" style={{ background: '#2F5D8A', color: '#EDDBBB', fontWeight: 800 }}>
                       ➤ {mapPins.filter((p) => p.kind === 'team').length} on the way
                     </span>
                   )}

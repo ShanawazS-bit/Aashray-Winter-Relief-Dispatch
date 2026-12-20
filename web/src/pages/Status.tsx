@@ -183,7 +183,7 @@ export default function Status() {
                           borderRadius: '9999px',
                           border: '2px solid #0D0D0D',
                           background: done ? 'var(--accent-emerald)' : 'var(--surface-cream)',
-                          color: '#FFFFFF',
+                          color: '#EDDBBB',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'center',

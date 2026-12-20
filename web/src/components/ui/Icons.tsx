@@ -231,7 +231,7 @@ export function BlanketClothesIcon({ size = 44 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
       <path
         d="M21 9 25 11.5 29 9l5.5 3.5 3.5 7-5 2.5-1.5-3V31H18.5V19l-1.5 3-5-2.5 3.5-7L21 9Z"
-        fill="#C24833"
+        fill="#81C8DE"
         stroke="#0D0D0D"
         strokeWidth="2.25"
         strokeLinejoin="round"
@@ -248,7 +248,7 @@ export function MealBowlIcon({ size = 44 }: { size?: number }) {
     <svg width={size} height={size} viewBox="0 0 48 48" fill="none" aria-hidden="true">
       <path d="M18 14c0-2 1.5-2.5 1.5-4.5M24 13c0-2 1.5-2.5 1.5-4.5M30 14c0-2 1.5-2.5 1.5-4.5" stroke="#0D0D0D" strokeWidth="2.25" strokeLinecap="round" />
       <path d="M11 23c2-4 7-6 13-6s11 2 13 6" fill="#EDDBBB" stroke="#0D0D0D" strokeWidth="2.25" />
-      <path d="M9 23h30c0 9-6.5 15-15 15S9 32 9 23Z" fill="#C24833" stroke="#0D0D0D" strokeWidth="2.25" strokeLinejoin="round" />
+      <path d="M9 23h30c0 9-6.5 15-15 15S9 32 9 23Z" fill="#81C8DE" stroke="#0D0D0D" strokeWidth="2.25" strokeLinejoin="round" />
       <path d="M17 38h14" stroke="#0D0D0D" strokeWidth="2.25" strokeLinecap="round" />
     </svg>
   );
@@ -260,7 +260,7 @@ export function TiffinIcon({ size = 44 }: { size?: number }) {
       <path d="M19 10V7.5A1.5 1.5 0 0 1 20.5 6h7A1.5 1.5 0 0 1 29 7.5V10" stroke="#0D0D0D" strokeWidth="2.25" />
       <path d="M14 13v22M34 13v22" stroke="#0D0D0D" strokeWidth="2.25" strokeLinecap="round" />
       <rect x="15.5" y="11" width="17" height="8" rx="2" fill="#EDDBBB" stroke="#0D0D0D" strokeWidth="2.25" />
-      <rect x="15.5" y="19" width="17" height="9" rx="1" fill="#C24833" stroke="#0D0D0D" strokeWidth="2.25" />
+      <rect x="15.5" y="19" width="17" height="9" rx="1" fill="#81C8DE" stroke="#0D0D0D" strokeWidth="2.25" />
       <rect x="15.5" y="28" width="17" height="9" rx="2" fill="#EDDBBB" stroke="#0D0D0D" strokeWidth="2.25" />
       <path d="M19 39h10" stroke="#0D0D0D" strokeWidth="2.25" strokeLinecap="round" />
     </svg>
@@ -274,7 +274,7 @@ export function ShelterHeartIcon({ size = 44 }: { size?: number }) {
       <path d="M13 19v18h22V19" fill="#EDDBBB" stroke="#0D0D0D" strokeWidth="2.25" strokeLinejoin="round" />
       <path
         d="M24 33s-6.5-4-6.5-8.2a3.6 3.6 0 0 1 6.5-2.1 3.6 3.6 0 0 1 6.5 2.1C30.5 29 24 33 24 33Z"
-        fill="#C24833"
+        fill="#81C8DE"
         stroke="#0D0D0D"
         strokeWidth="2.25"
         strokeLinejoin="round"

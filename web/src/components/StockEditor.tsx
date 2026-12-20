@@ -74,7 +74,7 @@ function StockRow({ item, save, onDone }: { item: StockItem; save: (itemId: stri
               aria-label={`${b.aria} at ${item.name}`}
               disabled={busy || count + b.d < 0 || count + b.d > MAX_STOCK}
               onClick={() => setCount((c) => c + b.d)}
-              style={{ width: 38, height: 38, minHeight: 38, background: 'var(--accent-pine)', color: '#FFFFFF' }}
+              style={{ width: 38, height: 38, minHeight: 38, background: 'var(--accent-pine)', color: '#EDDBBB' }}
             >
               {b.icon}
             </button>

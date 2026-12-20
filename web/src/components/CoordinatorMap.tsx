@@ -49,7 +49,7 @@ export interface CoordinatorMapProps {
 
 /**
  * Interactive warm-paper slippy map using MapLibre GL (Amazon Location when key is configured,
- * OSM raster fallback otherwise) with neo-brutalist #14533C pickup pins and #C24833 shelter pins.
+ * OSM raster fallback otherwise) with neo-brutalist #14533C pickup pins and #81C8DE shelter pins.
  */
 export default function CoordinatorMap({
   pins,
@@ -177,7 +177,7 @@ export default function CoordinatorMap({
               0.4,
               "#E07A2E",
               0.8,
-              "#C24833",
+              "#81C8DE",
               1,
               "#8E1F14",
             ],
@@ -210,7 +210,7 @@ export default function CoordinatorMap({
       const isShelter =
         p.kind === "shelter" || p.kind === "blankets" || p.kind === "meals";
       const pinColor =
-        p.kind === "team" ? "#2F5D8A" : isShelter ? "#C24833" : "#14533C";
+        p.kind === "team" ? "#2F5D8A" : isShelter ? "#81C8DE" : "#14533C";
 
       const wrap = document.createElement("button");
       wrap.type = "button";
@@ -219,7 +219,7 @@ export default function CoordinatorMap({
       wrap.onclick = () => onSelect(p.id);
 
       const dot = document.createElement("span");
-      dot.style.cssText = `width:22px;height:22px;border-radius:9999px;background:${pinColor};border:2px solid #0D0D0D;box-shadow:2px 2px 0 #0D0D0D;display:inline-flex;align-items:center;justify-content:center;color:#FFFFFF;font-size:11px;font-weight:800;flex-shrink:0;`;
+      dot.style.cssText = `width:22px;height:22px;border-radius:9999px;background:${pinColor};border:2px solid #0D0D0D;box-shadow:2px 2px 0 #0D0D0D;display:inline-flex;align-items:center;justify-content:center;color:#EDDBBB;font-size:11px;font-weight:800;flex-shrink:0;`;
       dot.textContent =
         p.kind === "p0" ? "!" : p.kind === "team" ? "➤" : isShelter ? "⌂" : "•";
       wrap.setAttribute(
@@ -336,7 +336,7 @@ function FallbackSchematic({
               cx={x(p.lng)}
               cy={y(p.lat)}
               r={2.8}
-              fill={isShelter ? "#C24833" : "#14533C"}
+              fill={isShelter ? "#81C8DE" : "#14533C"}
               stroke="#0D0D0D"
               strokeWidth="0.6"
               style={{ cursor: "pointer" }}
