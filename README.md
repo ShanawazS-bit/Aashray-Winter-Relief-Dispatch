@@ -232,3 +232,15 @@ Or use **AWS End User Messaging Social**: link a WhatsApp Business Account, then
 - Live WebSocket updates.
 - Pushed WhatsApp status messages: these need Meta-approved templates, so citizens type `STATUS` for now.
 - Food packs delivered straight to people outside: packs go to meal points for now.
+
+## Screenshots
+
+| Home | Report in a few taps | Volunteer alert |
+|:---:|:---:|:---:|
+| <img src="Screenshots/1-home.png" width="240" alt="Home screen"> | <img src="Screenshots/2-report.png" width="240" alt="Report form"> | <img src="Screenshots/3-volunteer-alert.png" width="240" alt="Volunteer alert"> |
+
+| Coordinator heatmap | Ticket and audit trail | Reporter status |
+|:---:|:---:|:---:|
+| <img src="Screenshots/4-coordinator-heatmap.png" width="240" alt="Coordinator heatmap"> | <img src="Screenshots/5-ticket-and-audit-trail.png" width="240" alt="Ticket and audit trail"> | <img src="Screenshots/6-reporter-status.png" width="240" alt="Reporter status"> |
+
+Real app screens with demo data. Shelters and volunteers marked [FAKE] are not real.
